@@ -31,6 +31,7 @@ ccage bash             a shell, `ccage bash -c '...'` works
 ccage check            probe the walls from inside, FAIL lines and exit 1 when one is down
 ccage gitout           once per project, on the host: move .git out of the project
 ccage allow            after ccage.conf or ccage.enter.sh changed: show the change, ask, keep a copy
+ccage help             the list above, works in any directory
 ```
 
 This directory must live outside every project: the launcher refuses to run from inside the directory it would

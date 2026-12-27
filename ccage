@@ -14,6 +14,24 @@ say() { echo "[ccage] $*" >&2; }
 die() { say "$*"; exit 1; }
 part() { [ -f "$1" ] && echo "$1" || echo /dev/null; }
 
+case "$1" in help|-h|--help)
+    cat <<EOF
+Claude Code in a container on Colima, one VM per project. Run in a project root, next to ccage.conf.
+
+  ccage [args]     Claude Code, arguments go to claude
+  ccage bash       a shell, 'ccage bash -c ...' works
+  ccage check      probe the walls from inside, FAIL lines and exit 1 when one is down
+  ccage allow      after ccage.conf or ccage.enter.sh changed: show the change, ask, keep a copy
+  ccage gitout     once per project: move .git out of the project
+  ccage help       this
+
+A new project: a Dockerfile with CC and bash in the image, a ccage.conf (an empty one is enough), 'ccage allow'.
+Allowed copies: $STORE
+More: $HERE/CCAGE.md
+EOF
+    exit;;
+esac
+
 [ -f "$CONF" ] || die "no $CONF. Run from a project root, allowed: $(cd "$STORE" 2>/dev/null && find . -name ccage.conf | sed -e 's|^\.||' -e 's|/ccage\.conf$||' | tr '\n' ' ')"
 case "$DIR" in *[[:space:]]*) die "whitespace in $DIR";; esac
 for d in "$HERE" "$STORE"; do
