@@ -18,11 +18,14 @@ cat > "$HOME/.claude/settings.json" <<EOF
   "skipAutoPermissionPrompt": true
 }
 EOF
+# With a subscription token there is no API key to approve.
+APPROVED=""
+[ -z "$ANTHROPIC_API_KEY" ] || APPROVED="\"$(printf %s "$ANTHROPIC_API_KEY" | tail -c 20)\""
 cat > "$HOME/.claude.json" <<EOF
 {
   "hasCompletedOnboarding": true,
   "bypassPermissionsModeAccepted": true,
-  "customApiKeyResponses": {"approved": ["$(printf %s "$ANTHROPIC_API_KEY" | tail -c 20)"], "rejected": []},
+  "customApiKeyResponses": {"approved": [$APPROVED], "rejected": []},
   "projects": {
     "$PWD": {
       "hasTrustDialogAccepted": true,

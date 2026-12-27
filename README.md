@@ -166,7 +166,7 @@ see above. That makes the review possible, it does not do it. Tracked files you 
 a `Makefile`, the scripts in `package.json`, tests, `.envrc`, `.vscode/tasks.json`.
 
 Also not covered: outbound network is open, the container reaches what listens on `127.0.0.1` of your Mac, the
-API key is in the container. The full list is under [Known Limitations](#known-limitations).
+API key or subscription token is in the container. The full list is under [Known Limitations](#known-limitations).
 
 
 ## Install
@@ -204,8 +204,14 @@ brew install colima docker
    A project that already has `node_modules` or `.venv` on the Mac: the first launch names each path and stops.
    Put the directory into `VOLUMES`, delete it on the Mac, and install again inside the cage.
 
-3. `ANTHROPIC_API_KEY` in your environment, or in one of the `ENV_FILES`. Every launch needs it, `ccage check`
-   too. Env files must be outside the project.
+3. A credential in your environment, or in one of the `ENV_FILES`. Every launch needs it, `ccage check` too.
+   Env files must be outside the project. One of:
+
+   - `ANTHROPIC_API_KEY`, billed to the API.
+   - `CLAUDE_CODE_OAUTH_TOKEN`, for a Claude subscription. Run `claude setup-token` on the Mac once, it prints
+     the token. `/login` inside the cage works too, but is gone with the container.
+
+   With both set, Claude Code uses the API key.
 
 4. Allow it, launch it:
 
@@ -232,7 +238,7 @@ To throw a cage away: `colima delete --profile ccage-<name>`. The next launch ma
 ## Known Limitations
 
 - Outbound network is open.
-- `ANTHROPIC_API_KEY` is in the container.
+- `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` is in the container, and with the open network it can be sent anywhere. An API key can sit in a workspace with a spend limit. A subscription token is valid for a year and spends your subscription: when in doubt, revoke it in your Claude account settings and run `claude setup-token` again.
 - The container reaches `127.0.0.1` of the Mac: a database, a debug port, anything that listens there without a password. `ccage check` reports it as a note.
 - Kernel flaws are not addressed. Keep Colima current.
 - A `.git` that the container creates in a subdirectory is live until the session ends or `ccage audit` runs. After `git add -A` it is a submodule, and `git status` in the project root runs git inside it with its config.

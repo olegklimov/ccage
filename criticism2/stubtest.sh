@@ -1,3 +1,4 @@
+# NOT DESIGNED TO RUN ON MAC, container only
 # Stub test of the launcher. Runs in a throwaway container: colima and docker are stubs, a "session" is a shell
 # snippet in FAKE_SESSION that runs in the project. From the repository root, with any image that has bash and git:
 #   tar cf - ccage ccage-enter.sh ccage-check.sh criticism2/stubtest.sh | docker run --rm -i --network none \

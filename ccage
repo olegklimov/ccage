@@ -313,6 +313,7 @@ done
 # Env files are bash. They are read in a subshell, only NAME=value comes back, and nothing of them is set in this shell.
 ENVS=()
 ENVV=()
+CREDS=(ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN)
 for f in "${ENV_FILES[@]}"; do
     [ -f "$f" ] || die "$CONF: ENV_FILES has $f, not there"
     [ ! -L "$f" ] || die "$CONF: ENV_FILES has $f, a symlink"
@@ -323,15 +324,22 @@ for f in "${ENV_FILES[@]}"; do
     PAIRS="$(set -e; set -a; . "$f" >/dev/null; for v in $NAMES; do printf '%s=%q ' "$v" "${!v}"; done)" || die "$f: reading it failed"
     eval "ENVV+=($PAIRS)"
     for v in $NAMES; do
-        [ "$v" = ANTHROPIC_API_KEY ] || ENVS+=(-e "$v")
+        case " ${CREDS[*]} " in *" $v "*) ;; *) ENVS+=(-e "$v");; esac
     done
 done
-[ -z "$ANTHROPIC_API_KEY" ] || ENVV+=("ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY")
-HAVE_KEY=""
-for kv in "${ENVV[@]}"; do
-    case "$kv" in ANTHROPIC_API_KEY=?*) HAVE_KEY=1;; esac
+# A credential goes into the container only when it has a value: an empty ANTHROPIC_API_KEY next to a token confuses
+# Claude Code. The environment wins over the env files, the last one in ENVV is the one that gets exported.
+CREDE=()
+for c in "${CREDS[@]}"; do
+    [ -z "${!c}" ] || ENVV+=("$c=${!c}")
+    V=""
+    for kv in "${ENVV[@]}"; do
+        case "$kv" in "$c="*) V="${kv#*=}";; esac
+    done
+    [ -z "$V" ] || CREDE+=(-e "$c")
 done
-[ -n "$HAVE_KEY" ] || die "ANTHROPIC_API_KEY is not in the environment and not in ENV_FILES of $CONF"
+[ ${#CREDE[@]} -gt 0 ] || die "neither ANTHROPIC_API_KEY nor CLAUDE_CODE_OAUTH_TOKEN (subscription, from 'claude setup-token') is in the environment or in ENV_FILES of $CONF"
+[ ${#CREDE[@]} -lt 4 ] || say "both ANTHROPIC_API_KEY and CLAUDE_CODE_OAUTH_TOKEN are set: Claude Code uses the API key, not the subscription"
 
 if ! colima status --profile "$PROFILE" >/dev/null 2>&1; then
     say "starting colima profile $PROFILE, it mounts $DIR ${VM_MOUNTS[*]}"
@@ -399,7 +407,8 @@ for v in "${VOLUMES[@]}"; do
             -v "$n:/v" --entrypoint chown "$IMAGE" "$(id -u):$(id -g)" /v \
             || { "${DOCKER[@]}" volume rm "$n" >/dev/null; die "chown of the new volume $n failed, it needs chown in $IMAGE"; }
     fi
-    VOLS+=(-v "$n:$WORKDIR/$v")
+    # nocopy: when the image has a directory there, docker would copy it into the empty volume, owner and all
+    VOLS+=(-v "$n:$WORKDIR/$v:nocopy")
 done
 
 HIDE=()
@@ -433,7 +442,7 @@ RUN=(
     -v "$DIR:$WORKDIR" -w "$WORKDIR"
     "${VOLS[@]}"
     "${HIDE[@]}"
-    -e ANTHROPIC_API_KEY
+    "${CREDE[@]}"
     "${ENVS[@]}"
     "${DOCKER_ARGS[@]}"
 )
