@@ -47,9 +47,9 @@ To undo: `rm .git && mv ~/.ccage/git/<name>.git .git && git config --unset core.
 
 NOTE: Claude Code in the cage has no `git`, so you review and commit on the Mac.
 
-NOTE: Hiding .git is a weaker protection, use "ccage gitout" for stronger protection.
+NOTE: Hiding `.git` is a weaker protection, use `ccage gitout` for stronger protection.
 
-NOTE: Multiple .git in subprojects are supported, when the subproject is at most 3 directories below the
+NOTE: Multiple `.git` in subprojects are supported, when the subproject is at most 3 directories below the
 project root (`a/b/c/.git` is found and hidden, `a/b/c/d/.git` is not).
 
 ### The VM shares only the project
@@ -114,8 +114,12 @@ If the agent writes malicious code in your project and you then run it on the ho
 You need to verify what the agent changes in your project, either yourself or with another, independent agent.
 
 That includes what `git diff` does not show: `node_modules/.bin`, `.venv`, and the hooks of husky, pre-commit
-or lefthook, which `git commit` runs on the Mac. And a `.git` the agent creates in a subdirectory: the launcher
-warns about a new one when the session ends.
+or lefthook, which `git commit` runs on the Mac.
+
+A `.git` the agent creates in a subdirectory is handled: when the session ends the launcher renames every
+`.git` that was not there at the start to `.git___UNTRUSTED`, so `git` on the Mac does not take it for a
+repository, and prints how to look at it, delete it or keep it. A killed launcher does this at the next start.
+`ccage audit` does it at any time, run it before you touch `git` while a session is open.
 
 Also not covered: outbound network is open, the container reaches what listens on `127.0.0.1` of your Mac, the
 API key is in the container. The full list is under [Known Limitations](#known-limitations).
@@ -142,7 +146,7 @@ brew install colima docker
    RUN npm install -g @anthropic-ai/claude-code
    ```
 
-2. A `ccage.conf` next to it. An empty file is enough; the defaults are in [CCAGE_AGENT.md](CCAGE_AGENT.md).
+2. A `ccage.conf` next to it. An empty file is enough; the defaults are near the top of [ccage](ccage).
    For ports, volumes, env files and VM size:
 
    ```bash
@@ -181,7 +185,7 @@ To throw a cage away: `colima delete --profile ccage-<name>`. The next launch ma
 - `ANTHROPIC_API_KEY` is in the container.
 - The container reaches `127.0.0.1` of the Mac: a database, a debug port, anything that listens there without a password. `ccage check` reports it as a note.
 - Kernel flaws are not addressed. Keep Colima current.
-- A `.git` that the container creates in a subdirectory is not hidden until the next launch. After `git add -A` it is a submodule, and `git status` in the project root runs git inside it with its config.
+- A `.git` that the container creates in a subdirectory is live until the session ends or `ccage audit` runs. After `git add -A` it is a submodule, and `git status` in the project root runs git inside it with its config.
 - A bare repository layout (`HEAD`, `objects`, `refs` without a `.git`) planted in the project is not detected. `git config --global safe.bareRepository explicit` on the Mac closes that.
 - With `.git` as a directory, `COPY . .` in the Dockerfile puts it into the image, where the container reads it. Use a `.dockerignore`.
 - After `ccage gitout`, an escape into the VM can still rewrite the one-line `.git` file to point at a directory inside the project.
