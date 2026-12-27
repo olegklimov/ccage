@@ -32,9 +32,6 @@ ssh keys and all your other projects.
 - **The agent cannot change its own cage**: a changed `ccage.conf` does nothing until you run `ccage allow`.
 - **`ccage check`** tests all of this from inside the real container.
 
-Not covered: outbound network is open, the API key is in the container, the project itself is writable.
-The full list is under "Open" in [CCAGE.md](CCAGE.md).
-
 
 ## Addressed Attack Vectors
 
@@ -46,6 +43,7 @@ can write there does not need to escape the container: it just waits for your ne
 How it is addressed: every `.git` is covered by an empty read-only mount in the container, so it cannot be read
 or written from inside. `ccage gitout` goes further and moves the repository out of the project, to
 `~/.ccage/git/`, so that an escape into the VM does not reach it either. `git` on the Mac works as before.
+To undo: `rm .git && mv ~/.ccage/git/<name>.git .git && git config --unset core.worktree`
 
 NOTE: Claude Code in the cage has no `git`, so you review and commit on the Mac.
 
@@ -88,7 +86,8 @@ The danger: a container that can reach `docker.sock` can start a second, privile
 directory of the VM mounted. That is root in the VM.
 
 How it is addressed: the socket is never mounted. A `ccage.conf` that asks for it, or for `--privileged`,
-`--cap-add`, `--device`, `unconfined` or a host namespace, is refused at launch.
+`--cap-add`, `--device`, `--user`, `--security-opt` or a host namespace, is refused at launch. That check
+catches known mistakes, it is not a wall: `ccage.conf` is bash, so read the diff that `ccage allow` shows.
 
 ### The agent cannot rewrite its own cage
 
@@ -114,6 +113,13 @@ uid, capabilities, seccomp, sockets, mounts, `.git`, network. Any `FAIL` line me
 If the agent writes malicious code in your project and you then run it on the host (Mac), this setup will not protect you.
 You need to verify what the agent changes in your project, either yourself or with another, independent agent.
 
+That includes what `git diff` does not show: `node_modules/.bin`, `.venv`, and the hooks of husky, pre-commit
+or lefthook, which `git commit` runs on the Mac. And a `.git` the agent creates in a subdirectory: the launcher
+warns about a new one when the session ends.
+
+Also not covered: outbound network is open, the container reaches what listens on `127.0.0.1` of your Mac, the
+API key is in the container. The full list is under [Known Limitations](#known-limitations).
+
 
 ## Install
 
@@ -136,7 +142,7 @@ brew install colima docker
    RUN npm install -g @anthropic-ai/claude-code
    ```
 
-2. A `ccage.conf` next to it. An empty file is enough; the defaults are in [CCAGE.md](CCAGE.md#the-conf).
+2. A `ccage.conf` next to it. An empty file is enough; the defaults are in [CCAGE_AGENT.md](CCAGE_AGENT.md).
    For ports, volumes, env files and VM size:
 
    ```bash
@@ -145,7 +151,10 @@ brew install colima docker
    DOCKER_ARGS=(-p 8000:8000 -v my-project-cache:/cache)
    ```
 
-3. Allow it, launch it:
+3. `ANTHROPIC_API_KEY` in your environment, or in one of the `ENV_FILES`. Every launch needs it, `ccage check`
+   too. Env files must be outside the project.
+
+4. Allow it, launch it:
 
    ```
    ccage allow      # shows ccage.conf, asks, keeps a copy in ~/.ccage/allowed
@@ -160,7 +169,25 @@ Claude Code what the container is like: no root, no git, what survives a session
 
 ## More
 
-[CCAGE.md](CCAGE.md) has all of it: every config variable, what a launch does step by step, the `.git`
-problem, the threat model by class of container escape, and what is still open.
+A Claude Code session does not survive the container: its home is `/tmp`. The VM stays up after the container
+exits and keeps its memory: `colima stop --profile ccage-<name>`.
 
 To throw a cage away: `colima delete --profile ccage-<name>`. The next launch makes it again.
+
+
+## Known Limitations
+
+- Outbound network is open.
+- `ANTHROPIC_API_KEY` is in the container.
+- The container reaches `127.0.0.1` of the Mac: a database, a debug port, anything that listens there without a password. `ccage check` reports it as a note.
+- Kernel flaws are not addressed. Keep Colima current.
+- A `.git` that the container creates in a subdirectory is not hidden until the next launch. After `git add -A` it is a submodule, and `git status` in the project root runs git inside it with its config.
+- A bare repository layout (`HEAD`, `objects`, `refs` without a `.git`) planted in the project is not detected. `git config --global safe.bareRepository explicit` on the Mac closes that.
+- With `.git` as a directory, `COPY . .` in the Dockerfile puts it into the image, where the container reads it. Use a `.dockerignore`.
+- After `ccage gitout`, an escape into the VM can still rewrite the one-line `.git` file to point at a directory inside the project.
+- `ccage gitout` refuses projects with submodules.
+- Images and named volumes are per VM: a project that moves here builds once and starts with empty volumes.
+- The image build is not in the cage: it runs as root in the VM, and the `Dockerfile` is not under `ccage allow`. Read it before running the build command.
+- The terminal belongs to the container while it runs: it can print a line that looks like a `[ccage]` message, and on some terminals write the clipboard. Do not paste a command from a session without reading it.
+- `CLAUDE.md`, `.claude/` and the project's `CCAGE_AGENT.md` are writable. They steer the next session in the cage, and any agent or editor that runs in the project outside of it.
+- Two projects with the same directory name would share a VM, so the second one is refused.
