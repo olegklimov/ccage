@@ -29,6 +29,8 @@ ssh keys and all your other projects.
 - **One VM per project**, and the VM mounts that project and nothing else. Checked on every launch.
 - **Hardened container**: no capabilities, `no-new-privileges`, not root, no docker socket.
 - **`.git` is hidden** from the container, see below.
+- **Only what `git status` shows stays on the Mac**: dependencies and build output live in the VM, and a launch
+  refuses when anything else that git ignores is in the project.
 - **The agent cannot change its own cage**: a changed `ccage.conf` does nothing until you run `ccage allow`.
 - **`ccage check`** tests all of this from inside the real container.
 
@@ -51,6 +53,52 @@ NOTE: Hiding `.git` is a weaker protection, use `ccage gitout` for stronger prot
 
 NOTE: Multiple `.git` in subprojects are supported, when the subproject is at most 3 directories below the
 project root (`a/b/c/.git` is found and hidden, `a/b/c/d/.git` is not).
+
+### What git ignores does not stay on the Mac
+
+The danger: the Mac runs things out of the project without you asking. An editor's language server and `npm run`
+run `node_modules/.bin`, a test runner runs `.venv`. Git ignores these, so `git diff` never shows what the agent
+wrote there. A list of suspicious places does not help: the agent reads the list and picks another place.
+
+How it is addressed: there is no list. Every path that git ignores and that exists in the project stops the
+launch, unless it is an empty directory. You have three answers for each, the first two in `ccage.conf`:
+
+- `VOLUMES=(node_modules .venv dist)`: the directory lives in the VM as a named volume. The container has it,
+  the Mac has an empty directory and nothing to run. It is also faster than the share.
+- `IGNORED_OK=(.idea .DS_Store)`: the path may stay. For single files and for what the Mac itself creates.
+  A name without a slash matches at any depth, `*` works.
+- Delete it.
+
+The agent can edit `.gitignore`, but that edit is in the diff too.
+
+The cost: the language server of your editor on the Mac does not see `node_modules` or `.venv`.
+
+NOTE: Caches that tools scatter over the tree (`__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`)
+cannot be volumes. Move them in the image: `ENV PYTHONPYCACHEPREFIX=/tmp/pycache` or `PYTHONDONTWRITEBYTECODE=1`,
+and the cache directory options of pytest, mypy and ruff.
+
+NOTE: A `.env` in the project stops the launch like any ignored file. Putting it on `IGNORED_OK` means the agent
+reads it. Secrets belong into a file outside the project that `ENV_FILES` names.
+
+NOTE: Without a git repository in the project this check is off, and every launch says so.
+
+### A `.git` the agent creates is renamed
+
+The danger: a `.git` planted in a subdirectory. `git` on the Mac runs what its config says as soon as you `cd`
+into it, or after `git add -A` in the project root, where it becomes a submodule.
+
+How it is addressed: the launcher keeps a list of every `.git` from before the session, outside the VM. One that
+is not on the list is renamed to `.git___UNTRUSTED`, so `git` does not take it for a repository, and the launcher
+prints how to look at it, delete it or keep it. This happens when the session ends, also when the launcher got a
+signal. After `kill -9` or a closed lid it happens at the next start, which first kills the container that was
+left behind.
+
+`ccage audit` does the same on the Mac at any time, without the VM, and exits 1 when it found something. The
+messages at the end of a session can be scrolled away or imitated by the agent, which owns the terminal until
+then. So before you touch `git` after a session, or during one: `ccage audit`.
+
+It also fails when `core.hooksPath` points into the project. Husky and lefthook set that, and then `git commit`
+on the Mac runs hook files the agent writes.
 
 ### The VM shares only the project
 
@@ -113,13 +161,9 @@ uid, capabilities, seccomp, sockets, mounts, `.git`, network. Any `FAIL` line me
 If the agent writes malicious code in your project and you then run it on the host (Mac), this setup will not protect you.
 You need to verify what the agent changes in your project, either yourself or with another, independent agent.
 
-That includes what `git diff` does not show: `node_modules/.bin`, `.venv`, and the hooks of husky, pre-commit
-or lefthook, which `git commit` runs on the Mac.
-
-A `.git` the agent creates in a subdirectory is handled: when the session ends the launcher renames every
-`.git` that was not there at the start to `.git___UNTRUSTED`, so `git` on the Mac does not take it for a
-repository, and prints how to look at it, delete it or keep it. A killed launcher does this at the next start.
-`ccage audit` does it at any time, run it before you touch `git` while a session is open.
+What the launcher does about it: only what `git status` and `git diff` show is left on the Mac after a session,
+see above. That makes the review possible, it does not do it. Tracked files you run yourself are yours to read:
+a `Makefile`, the scripts in `package.json`, tests, `.envrc`, `.vscode/tasks.json`.
 
 Also not covered: outbound network is open, the container reaches what listens on `127.0.0.1` of your Mac, the
 API key is in the container. The full list is under [Known Limitations](#known-limitations).
@@ -147,13 +191,18 @@ brew install colima docker
    ```
 
 2. A `ccage.conf` next to it. An empty file is enough; the defaults are near the top of [ccage](ccage).
-   For ports, volumes, env files and VM size:
+   For what git ignores, ports, env files and VM size:
 
    ```bash
+   VOLUMES=(node_modules .venv dist)       # live in the VM, empty on the Mac
+   IGNORED_OK=(.idea .DS_Store)            # ignored by git, may stay in the project
    VM_ARGS=(--cpu 8 --memory 16 --disk 100)
    ENV_FILES=(~/secrets/my-project.env)
    DOCKER_ARGS=(-p 8000:8000 -v my-project-cache:/cache)
    ```
+
+   A project that already has `node_modules` or `.venv` on the Mac: the first launch names each path and stops.
+   Put the directory into `VOLUMES`, delete it on the Mac, and install again inside the cage.
 
 3. `ANTHROPIC_API_KEY` in your environment, or in one of the `ENV_FILES`. Every launch needs it, `ccage check`
    too. Env files must be outside the project.
@@ -165,6 +214,7 @@ brew install colima docker
    ccage            # the first launch starts the VM and prints the build command for the image
    ccage check      # do this once before you trust it
    ccage gitout     # optional: move .git out of what the VM shares
+   ccage audit      # after a session, before you touch git
    ```
 
 Optional: copy `CCAGE_AGENT.md` into the project and add `@CCAGE_AGENT.md` to its `CLAUDE.md`. It tells
@@ -186,6 +236,11 @@ To throw a cage away: `colima delete --profile ccage-<name>`. The next launch ma
 - The container reaches `127.0.0.1` of the Mac: a database, a debug port, anything that listens there without a password. `ccage check` reports it as a note.
 - Kernel flaws are not addressed. Keep Colima current.
 - A `.git` that the container creates in a subdirectory is live until the session ends or `ccage audit` runs. After `git add -A` it is a submodule, and `git status` in the project root runs git inside it with its config.
+- The same for ignored files: what the container writes into an ignored path is on the Mac until you delete it. The session's end and `ccage audit` report it, the next launch refuses, nothing removes it for you.
+- `IGNORED_OK` is a hole you make: `.idea` on it means the agent can write run configurations that your IDE runs and `git diff` does not show.
+- `core.hooksPath` is checked, a hook manager that reaches git another way is not. With `.git` as a directory an escape into the VM can change the config, after `ccage gitout` it cannot.
+- A new volume is given to your uid by a one-off container of the project image that runs as root with `CAP_CHOWN` only, no network, and nothing but the volume.
+- Your own `git clone` into the project while a session is open is renamed like one of the agent's. The message has the command to take it back.
 - A bare repository layout (`HEAD`, `objects`, `refs` without a `.git`) planted in the project is not detected. `git config --global safe.bareRepository explicit` on the Mac closes that.
 - With `.git` as a directory, `COPY . .` in the Dockerfile puts it into the image, where the container reads it. Use a `.dockerignore`.
 - After `ccage gitout`, an escape into the VM can still rewrite the one-line `.git` file to point at a directory inside the project.

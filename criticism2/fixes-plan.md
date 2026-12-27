@@ -1,6 +1,6 @@
 # Fixes plan for criticism2/fable5-2.md
 
-Nothing here is implemented or tested yet. See fixes-report.md.
+What is done, what differs from this plan and what was tested: fixes-report.md.
 
 The invariant all of this serves: only what `git status` and `git diff` show crosses from the container to
 the Mac. No list of suspicious places.

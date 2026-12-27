@@ -23,6 +23,8 @@ Claude Code in a container on Colima, one VM per project. Run in a project root,
   ccage check      probe the walls from inside, FAIL lines and exit 1 when one is down
   ccage allow      after ccage.conf or ccage.enter.sh changed: show the change, ask, keep a copy
   ccage gitout     once per project: move .git out of the project
+  ccage audit      on the host, before you touch git: rename every .git the container made, list what git
+                   ignores on the share, check core.hooksPath. Exit 1 when it found something
   ccage help       this
 
 A new project: a Dockerfile with CC and bash in the image, a ccage.conf (an empty one is enough), 'ccage allow'.
@@ -34,7 +36,7 @@ esac
 
 [ -f "$CONF" ] || die "no $CONF. Run from a project root, allowed: $(cd "$STORE" 2>/dev/null && find . -name ccage.conf | sed -e 's|^\.||' -e 's|/ccage\.conf$||' | tr '\n' ' ')"
 case "$DIR" in *[[:space:]]*) die "whitespace in $DIR";; esac
-for d in "$HERE" "$STORE"; do
+for d in "$HERE" "$STORE" "${CCAGE_STATE:-$HOME/.ccage/state}"; do
     case "$d/" in "$DIR"/*) die "$d is inside the project it would mount, what runs in the container could rewrite it. Move it out of $DIR";; esac
 done
 
@@ -61,7 +63,10 @@ fi
 
 [ -f "$ALLOWED/ccage.conf" ] || die "$DIR was never allowed. '$(basename "$0") allow' shows its ccage.conf and asks"
 for f in ccage.conf ccage.enter.sh; do
-    cmp -s "$(part "$DIR/$f")" "$(part "$ALLOWED/$f")" || die "$DIR/$f is not what was allowed. '$(basename "$0") allow' shows the difference and asks, the allowed copy is $ALLOWED/$f"
+    cmp -s "$(part "$DIR/$f")" "$(part "$ALLOWED/$f")" && continue
+    # A session can change these two files, and the audit is for after a session: it goes by the allowed copies.
+    [ "$1" = "audit" ] || die "$DIR/$f is not what was allowed. '$(basename "$0") allow' shows the difference and asks, the allowed copy is $ALLOWED/$f"
+    say "WARNING: $DIR/$f is not what was allowed, the audit goes by $ALLOWED/$f"
 done
 
 IMAGE="$(echo "$NAME" | tr '[:upper:]' '[:lower:]')-cc:latest"
@@ -71,8 +76,191 @@ VM_ARGS=(--cpu 4 --memory 12 --disk 100)
 VM_MOUNTS=()
 ENV_FILES=()
 DOCKER_ARGS=()
+VOLUMES=()
+IGNORED_OK=()
 CLAUDE_ARGS=(--effort high)
 . "$ALLOWED/ccage.conf"
+REAL_DIR="$(cd "$DIR" && pwd -P)"
+
+# VOLUMES: directories of the project that live in the VM. This machine has nothing of them to run.
+VOLNAMES=()
+for v in "${VOLUMES[@]}"; do
+    case "$v" in ""|/*|*/|*//*|*[!A-Za-z0-9._/-]*) die "$CONF: VOLUMES has '$v', want a directory of the project like node_modules or web/node_modules";; esac
+    case "/$v/" in */./*|*/../*|*/.[Gg][Ii][Tt]/*) die "$CONF: VOLUMES has '$v', with a . or .. or .git in it";; esac
+    n="$NAME-$(echo "$v" | tr / -)"
+    case " ${VOLNAMES[*]} " in *" $n "*) die "$CONF: VOLUMES has '$v', the second path that gives the volume name $n";; esac
+    VOLNAMES+=("$n")
+done
+
+# What git on this machine would run, and what it does not show.
+# $STATE/gits is every .git that was there when no session was open. While a session is open, one that is not on
+# the list was made by the container, and is renamed so that git does not take it for a repository.
+# $STATE/open.<pid> is one launcher with a container. It stays until an audit ran after that container was gone.
+STATE="${CCAGE_STATE:-$HOME/.ccage/state}$DIR"
+NL=$'\n'
+q() { printf '%q' "$1"; }
+# git for the launcher's own questions: no hook and no fsmonitor of the project runs
+hgit() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+gitsum() {
+    if [ -d "$DIR/.git" ]; then
+        { cat "$DIR/.git/config" "$DIR/.git/hooks"/* 2>/dev/null || true; } | cksum
+    else
+        cksum < "$(part "$DIR/.git")"
+    fi
+}
+opened() { ls "$STATE"/open.* >/dev/null 2>&1; }
+record() {
+    local g
+    mkdir -p "$STATE"
+    # a name with a newline in it would put lines of the container's choice on the list
+    while IFS= read -r -d '' g; do
+        case "$g" in *"$NL"*) ;; *) printf '%s\n' "$g";; esac
+    done < <(find "$DIR" -iname .git -print0 2>/dev/null) > "$STATE/gits"
+    gitsum > "$STATE/gitsum"
+}
+# The project, and every directory with a .git of the list: where git is asked.
+repos() {
+    local g
+    echo "$DIR"
+    [ -f "$STATE/gits" ] || return 0
+    while IFS= read -r g; do
+        g="${g%/*}"
+        [ "$g" = "$DIR" ] || [ ! -e "$g/.git" ] || echo "$g"
+    done < "$STATE/gits"
+}
+
+# Sets FOUND when a .git was renamed or the root one changed, STUCK when a rename failed.
+FOUND=""
+STUCK=""
+renames() {
+    local g t
+    [ -f "$STATE/gits" ] || return 0
+    while IFS= read -r -d '' g; do
+        # a name with a newline in it is never on the list, whatever its lines look like
+        case "$g" in
+            *"$NL"*) ;;
+            *) ! grep -qxF -- "$g" "$STATE/gits" || continue;;
+        esac
+        [ -e "$g" ] || [ -L "$g" ] || continue
+        t="${g%/*}/.git___UNTRUSTED"
+        [ ! -e "$t" ] && [ ! -L "$t" ] || t="$t.$(date +%s).$$"
+        if mv "$g" "$t" 2>/dev/null; then
+            FOUND=1
+            say "UNTRUSTED: $(q "$g") was not there when the session started. It is now $(q "$t"), git does not see it"
+            say "    look:   cat $(q "$t")/config; ls -la $(q "$t")/hooks"
+            say "    delete: rm -rf $(q "$t")"
+            say "    keep:   mv $(q "$t") $(q "$g") && $(basename "$0") audit --trust $(q "$g")"
+        else
+            STUCK=1
+            say "UNTRUSTED: $(q "$g") was not there when the session started and could not be renamed. Do not run git in $DIR before it is gone"
+        fi
+    done < <(find "$DIR" -iname .git -print0 2>/dev/null)
+    if [ -f "$STATE/gitsum" ] && [ "$(gitsum)" != "$(cat "$STATE/gitsum")" ]; then
+        FOUND=1
+        say "WARNING: $DIR/.git changed since the session started (the pointer file, or config and hooks). Look before the next git command"
+    fi
+}
+
+# Sets IGN to the number of paths on the share that git does not show. There is no list of places: every path that
+# git ignores is one, unless it is a directory with no file in it or matches IGNORED_OK. The volumes are checked
+# without git: a mount point with files on this machine is what the volume was for.
+IGN=0
+ignored() {
+    local r p c v d pat last
+    IGN=0
+    for v in "${VOLUMES[@]}"; do
+        p="$DIR"
+        for d in $(echo "$v" | tr / ' '); do
+            p="$p/$d"
+            [ ! -L "$p" ] || break
+        done
+        if [ -L "$p" ]; then
+            IGN=$((IGN + 1))
+            say "VOLUMES: $p is a symlink, the volume $v would be mounted where it points. Remove it"
+        elif [ -e "$p" ] && { [ ! -d "$p" ] || [ -n "$(ls -A "$p" 2>/dev/null || echo unreadable)" ]; }; then
+            IGN=$((IGN + 1))
+            say "VOLUMES: $v has files on this machine. The volume covers them in the container only, this machine goes on running them: rm -rf $p"
+        fi
+    done
+    while IFS= read -r r; do
+        [ -d "$r" ] || continue
+        if [ "$(hgit -C "$r" rev-parse --is-inside-work-tree 2>/dev/null || true)" != true ]; then
+            [ "$r" != "$DIR" ] || say "no git repository at $DIR: what git ignores is not known, nothing on the share is checked against it"
+            [ "$r" = "$DIR" ] || say "git does not read the repository at $r, what it ignores is not checked"
+            continue
+        fi
+        last=""
+        while IFS= read -r -d '' p; do
+            # git names a directory and then what is in it: one line for the directory
+            [ -z "$last" ] || case "$p" in "$last"*) continue;; esac
+            c=""
+            case "$p" in */)
+                [ -n "$(find "$r/$p" ! -type d -print 2>/dev/null | head -n 1)" ] || continue
+                last="$p"
+                p="${p%/}"
+                c=1;;
+            esac
+            [ "$r" = "$DIR" ] || p="${r#"$DIR"/}/$p"
+            for pat in "${IGNORED_OK[@]}"; do
+                case "$p" in $pat|*/$pat) continue 2;; esac
+            done
+            IGN=$((IGN + 1))
+            [ "$IGN" -le 20 ] || continue
+            if [ -n "$c" ]; then
+                say "IGNORED: $(q "$p")/    delete it and VOLUMES=($(q "$p")), or IGNORED_OK=($(q "$p"))"
+            else
+                say "IGNORED: $(q "$p")    delete it, or IGNORED_OK=($(q "$p"))"
+            fi
+        done < <(hgit -C "$r" ls-files --others --ignored --exclude-standard --directory -z 2>/dev/null)
+    done < <(repos)
+    [ "$IGN" -le 20 ] || say "IGNORED: and $((IGN - 20)) more"
+}
+IGNORED_WHY="git ignores them, so git diff does not show what the container wrote there, and this machine runs it: an editor, npm, a test runner"
+
+# Prints one line for every repository whose core.hooksPath is inside the project: husky and lefthook set it, and
+# then git commit on this machine runs files the container writes.
+hooks() {
+    local r v
+    while IFS= read -r r; do
+        [ -d "$r" ] || continue
+        v="$(git -C "$r" config --type=path --get core.hooksPath 2>/dev/null || true)"
+        case "$v" in
+            "") continue;;
+            /*) case "$v/" in "$DIR"/*|"$REAL_DIR"/*) ;; *) continue;; esac;;
+        esac
+        echo "core.hooksPath is $(q "$v") for git in $r, inside the project: git on this machine runs hooks the container writes. To undo: git -C $r config --unset core.hooksPath"
+    done < <(repos)
+}
+HOOKS_WEAK=""
+[ ! -d "$DIR/.git" ] || HOOKS_WEAK=" (.git is a directory on the share: an escape into the VM can change that, '$(basename "$0") gitout' moves it out)"
+
+if [ "$1" = "audit" ]; then
+    if [ "$2" = "--trust" ]; then
+        g="$3"
+        case "$g" in /*) ;; *) g="$DIR/${g#./}";; esac
+        case "$g" in *"$NL"*) die "a newline in the name";; esac
+        case "$g" in "$DIR"/*/.[Gg][Ii][Tt]|"$DIR"/.[Gg][Ii][Tt]) ;; *) die "$g is not a .git in $DIR";; esac
+        [ -e "$g" ] || die "$g is not there"
+        [ -f "$STATE/gits" ] || die "no session was recorded for $DIR"
+        echo "$g" >> "$STATE/gits"
+        say "$g is on the list in $STATE/gits"
+        exit
+    fi
+    if opened; then
+        renames
+    else
+        say "no session is open in $DIR and the last one was audited: every .git is taken as yours"
+    fi
+    ignored
+    [ "$IGN" = 0 ] || say "$IGN path(s) above: $IGNORED_WHY. The next start refuses"
+    H="$(hooks)"
+    [ -z "$H" ] || echo "$H" | while IFS= read -r l; do say "FAIL: $l"; done
+    [ -n "$H" ] || say "core.hooksPath does not point into the project$HOOKS_WEAK"
+    ! opened || say "a session is open, or the last one was killed: what the container makes after this audit is not covered, the next start audits again"
+    [ -z "$FOUND$STUCK$H" ] && [ "$IGN" = 0 ] || exit 1
+    say "audit: nothing found"
+    exit
+fi
 
 PROFILE="ccage-$NAME"
 DOCKER_BIN="$(command -v docker)" || die "docker is not on the PATH"
@@ -125,7 +313,6 @@ done
 # Env files are bash. They are read in a subshell, only NAME=value comes back, and nothing of them is set in this shell.
 ENVS=()
 ENVV=()
-REAL_DIR="$(cd "$DIR" && pwd -P)"
 for f in "${ENV_FILES[@]}"; do
     [ -f "$f" ] || die "$CONF: ENV_FILES has $f, not there"
     [ ! -L "$f" ] || die "$CONF: ENV_FILES has $f, a symlink"
@@ -163,7 +350,6 @@ EXTRA=$(echo "$SHARES" | awk -v want="$WANT" -v cache="$HOME/Library/Caches/coli
     index(want, " " $1 " ") {next}
     NF {printf "%s %s, ", $1, $2}')
 [ -z "$EXTRA" ] || die "VM $PROFILE shares more of the host than $CONF asks for: $EXTRA. Fix mounts in ~/.colima/$PROFILE/colima.yaml, then: colima stop --profile $PROFILE"
-NL=$'\n'
 case "$NL$SHARES" in
     *"$NL$DIR (rw"*) ;;
     *) die "VM $PROFILE does not share $DIR writable. It shares: $(echo "$SHARES" | tr '\n' ' '). colima stop --profile $PROFILE and run again";;
@@ -176,6 +362,45 @@ if [ "$("${DOCKER[@]}" image inspect -f '{{index .Config.Labels "baked"}}' "$IMA
     echo "    ${DOCKER[*]} build --label baked=$BAKED -t $IMAGE $DIR"
     exit 1
 fi
+
+# A launcher that is gone and left its marker: its container may have outlived it, and nothing audited after it.
+if opened; then
+    DEAD=()
+    for f in "$STATE"/open.*; do
+        pid="${f##*.}"
+        ! kill -0 "$pid" 2>/dev/null || continue
+        say "the session of launcher $pid in $DIR ended without its audit, it runs now"
+        ids="$("${DOCKER[@]}" ps -q --filter "label=ccage.pid=$pid" | tr '\n' ' ')"
+        [ -z "${ids// /}" ] || { say "its container is still running: killed"; "${DOCKER[@]}" kill $ids >/dev/null; }
+        DEAD+=("$f")
+    done
+    renames
+    [ -z "$STUCK" ] || die "no launch while a .git of the container is in $DIR under its own name. Remove it by hand, then run again"
+    rm -f "${DEAD[@]}"
+fi
+# With no session open, a .git that is new was made on this machine: it goes on the list.
+opened || record
+
+ignored
+[ "$IGN" = 0 ] || die "no launch with these $IGN path(s) on the share: $IGNORED_WHY. VOLUMES keeps a directory in the VM, IGNORED_OK lets a path stay, both in $CONF and then '$(basename "$0") allow'"
+hooks | while IFS= read -r l; do say "FAIL: $l"; done
+
+# A new named volume belongs to root, and the container has no capability to change that: one container that can
+# chown and nothing else, with the volume and no network.
+VOLS=()
+i=0
+for v in "${VOLUMES[@]}"; do
+    n="${VOLNAMES[$i]}"
+    i=$((i + 1))
+    if ! "${DOCKER[@]}" volume inspect "$n" >/dev/null 2>&1; then
+        say "new volume $n for $v, empty"
+        "${DOCKER[@]}" volume create "$n" >/dev/null
+        "${DOCKER[@]}" run --rm --user 0:0 --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges --network none \
+            -v "$n:/v" --entrypoint chown "$IMAGE" "$(id -u):$(id -g)" /v \
+            || { "${DOCKER[@]}" volume rm "$n" >/dev/null; die "chown of the new volume $n failed, it needs chown in $IMAGE"; }
+    fi
+    VOLS+=(-v "$n:$WORKDIR/$v")
+done
 
 HIDE=()
 HIDDEN=""
@@ -202,19 +427,38 @@ done < <(find "$DIR" -maxdepth 4 -iname .git)
 ENTER="$(cat "$HERE/ccage-enter.sh"; [ ! -f "$ALLOWED/ccage.enter.sh" ] || cat "$ALLOWED/ccage.enter.sh"; echo 'exec "$@"')"
 RUN=(
     "${DOCKER[@]}" run --rm --init
+    --label "ccage.pid=$$"
     --user "$(id -u):$(id -g)"
     --cap-drop ALL --security-opt no-new-privileges
     -v "$DIR:$WORKDIR" -w "$WORKDIR"
+    "${VOLS[@]}"
     "${HIDE[@]}"
     -e ANTHROPIC_API_KEY
     "${ENVS[@]}"
     "${DOCKER_ARGS[@]}"
 )
 run() { ( for kv in "${ENVV[@]}"; do export "$kv"; done; exec "${RUN[@]}" "$@" ); }
-say "$NAME: VM $PROFILE shares $DIR, container sees it at $WORKDIR, hidden: ${HIDDEN:-nothing}"
+say "$NAME: VM $PROFILE shares $DIR, container sees it at $WORKDIR, hidden: ${HIDDEN:-nothing}, in the VM: ${VOLUMES[*]:-nothing}"
+
+# From here on a container runs. The marker goes when the audit ran after the container was gone and renamed what
+# it had to. After a signal the container may still be alive: the marker stays, the next start kills and audits.
+: > "$STATE/open.$$"
+SIG=""
+finish() {
+    renames
+    ignored
+    [ "$IGN" = 0 ] || say "$IGN path(s) above: $IGNORED_WHY. The next start refuses"
+    hooks | while IFS= read -r l; do say "FAIL: $l"; done
+    [ -n "$SIG$STUCK" ] || rm -f "$STATE/open.$$"
+}
+trap finish EXIT
+trap 'SIG=1; exit 129' HUP INT TERM
 
 if [ "$1" = "check" ]; then
+    BAD=""
     [ -z "$(colima ssh --profile "$PROFILE" -- printenv SSH_AUTH_SOCK | tr -d '\r\n')" ] && echo "ok    no ssh agent in the VM" || { echo "FAIL  ssh agent of the host is forwarded into the VM"; BAD=1; }
+    H="$(hooks)"
+    [ -z "$H" ] && echo "ok    core.hooksPath does not point into the project$HOOKS_WEAK" || { echo "$H" | sed 's/^/FAIL  /'; BAD=1; }
     PORT=$(colima ssh-config --profile "$PROFILE" 2>/dev/null | awk '$1 == "Port" {print $2}' || true)
     run --add-host ccage-host:host-gateway -e CCAGE_PROBE_PORT="$PORT" \
         --entrypoint /bin/sh "$IMAGE" -c "$ENTER" ccage-enter sh -c "$(cat "$HERE/ccage-check.sh")" || BAD=1
@@ -223,21 +467,6 @@ if [ "$1" = "check" ]; then
 fi
 
 [ "$1" = "bash" ] && CMD=("$@") || CMD=(claude --dangerously-skip-permissions "${CLAUDE_ARGS[@]}" "$@")
-
-# What git on this machine would run: looked at before and after the session.
-gits() { { find "$DIR" -iname .git 2>/dev/null || true; } | sort; }
-gitsum() {
-    if [ -d "$DIR/.git" ]; then
-        { cat "$DIR/.git/config" "$DIR/.git/hooks"/* 2>/dev/null || true; } | cksum
-    else
-        cksum < "$(part "$DIR/.git")"
-    fi
-}
-GITS="$(gits)"
-GITSUM="$(gitsum)"
 RC=0
 run -it --entrypoint /bin/sh "$IMAGE" -c "$ENTER" ccage-enter "${CMD[@]}" || RC=$?
-NEW="$(comm -13 <(echo "$GITS") <(gits) | tr '\n' ' ')"
-[ -z "${NEW// /}" ] || say "WARNING: a .git that was not there before the session: $NEW. git on this machine runs what its config says, as soon as it enters it or sees it as a submodule. Look before the next git command"
-[ "$(gitsum)" = "$GITSUM" ] || say "WARNING: $DIR/.git changed during the session (the pointer file, or config and hooks). Look before the next git command"
 exit $RC
