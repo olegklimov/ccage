@@ -100,13 +100,6 @@ How it is addressed: `ccage check` starts the same container as a normal launch 
 uid, capabilities, seccomp, sockets, mounts, `.git`, network. Any `FAIL` line, exit code 1.
 
 
-## Requirements
-
-- macOS on Apple Silicon (the VM is started with `--vm-type vz --vz-rosetta`)
-- [Colima](https://github.com/abiosoft/colima) and the `docker` CLI
-- `ANTHROPIC_API_KEY` in the environment, or in an env file named in `ccage.conf`
-
-
 ## Install
 
 Clone this project somewhere outside of your projects (the launcher refuses to run from inside a directory it would
