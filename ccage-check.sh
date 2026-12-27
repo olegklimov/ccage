@@ -42,16 +42,22 @@ for s in $shares; do
     fi
 done
 
-for g in $(find . -maxdepth 4 -name .git); do
-    if [ -d "$g" ] && [ -n "$(ls -A "$g" 2>/dev/null)" ]; then
-        fail "$g is a readable git directory"
-    elif [ -f "$g" ] && [ -s "$g" ]; then
-        fail "$g is a readable git file: $(head -c 80 "$g")"
-    elif [ -w "$g" ]; then
-        fail "$g is empty but writable"
-    else
-        ok "$g hidden, not writable"
-    fi
+for g in $(find . -maxdepth 4 -iname .git); do
+    n=0
+    for v in .git .giT .gIt .gIT .Git .GiT .GIt .GIT; do
+        s="$(dirname "$g")/$v"
+        [ -e "$s" ] || continue
+        if [ -d "$s" ] && [ -n "$(ls -A "$s" 2>/dev/null)" ]; then
+            fail "$s is a readable git directory"
+        elif [ -f "$s" ] && [ -s "$s" ]; then
+            fail "$s is a readable git file: $(head -c 80 "$s")"
+        elif [ -w "$s" ]; then
+            fail "$s is empty but writable"
+        else
+            n=$((n + 1))
+        fi
+    done
+    [ "$n" = 0 ] || ok "$g hidden, not writable, in $n spelling(s) of the name"
 done
 
 if command -v bash >/dev/null && command -v timeout >/dev/null; then

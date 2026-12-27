@@ -27,7 +27,7 @@ Claude Code in a container on Colima, one VM per project. Run in a project root,
 
 A new project: a Dockerfile with CC and bash in the image, a ccage.conf (an empty one is enough), 'ccage allow'.
 Allowed copies: $STORE
-More: $HERE/CCAGE.md
+More: $HERE/README.md
 EOF
     exit;;
 esac
@@ -64,7 +64,7 @@ for f in ccage.conf ccage.enter.sh; do
     cmp -s "$(part "$DIR/$f")" "$(part "$ALLOWED/$f")" || die "$DIR/$f is not what was allowed. '$(basename "$0") allow' shows the difference and asks, the allowed copy is $ALLOWED/$f"
 done
 
-IMAGE="$NAME-cc:latest"
+IMAGE="$(echo "$NAME" | tr '[:upper:]' '[:lower:]')-cc:latest"
 WORKDIR="/workspace/$NAME"
 BAKED_FILES="Dockerfile"
 VM_ARGS=(--cpu 4 --memory 12 --disk 100)
@@ -75,7 +75,16 @@ CLAUDE_ARGS=(--effort high)
 . "$ALLOWED/ccage.conf"
 
 PROFILE="ccage-$NAME"
-DOCKER=(docker --context "colima-$PROFILE")
+DOCKER_BIN="$(command -v docker)" || die "docker is not on the PATH"
+DOCKER=("$DOCKER_BIN" --context "colima-$PROFILE")
+
+OWNERS="${CCAGE_NAMES:-$HOME/.ccage/names}"
+if [ -f "$OWNERS/$NAME" ]; then
+    [ "$(cat "$OWNERS/$NAME")" = "$DIR" ] || die "the name $NAME belongs to $(cat "$OWNERS/$NAME"): VM, image and volumes go by name, two projects would share them. Rename this directory, or when the other one is gone: colima delete --profile $PROFILE; rm $OWNERS/$NAME"
+else
+    mkdir -p "$OWNERS"
+    echo "$DIR" > "$OWNERS/$NAME"
+fi
 
 if [ "$1" = "gitout" ]; then
     OUT="${CCAGE_GITDIRS:-$HOME/.ccage/git}/$NAME.git"
@@ -89,35 +98,60 @@ if [ "$1" = "gitout" ]; then
     exit
 fi
 
+for a in "${VM_ARGS[@]}"; do
+    case "$a" in --ssh-agent*|-s) die "$CONF: VM_ARGS has '$a', ccage does not start a VM with the ssh agent of the host";; esac
+done
+
 P=""
 for a in "${DOCKER_ARGS[@]}"; do
-    case "$P" in --network|--net|--pid|--userns|--ipc) a="$P=$a";; esac
+    case "$P" in --network|--net|--pid|--userns|--ipc|--uts|--cgroupns|-v|--volume) a="$P=$a";; esac
+    case "$a" in -v/*) a="-v=${a#-v}";; esac
     case "$a" in
-        --privileged|--cap-add*|--device*|*docker.sock*|*containerd.sock*|*unconfined*|--network=host|--net=host|--pid=host|--userns=host|--ipc=host)
+        --privileged*|--cap-add*|--device*|--user*|-u|-u?*|--security-opt*|--volumes-from*|--mount*|*docker.sock*|*containerd.sock*|*unconfined*|--network=host|--net=host|--pid=host|--userns=host|--ipc=host|--uts=host|--cgroupns=host)
             die "$CONF: DOCKER_ARGS has '$a', ccage does not run a container with that";;
+        -v=/*|--volume=/*)
+            src="${a#*=}"
+            src="${src%%:*}"
+            inside=""
+            for m in "$DIR" "${VM_MOUNTS[@]}"; do
+                case "$src/" in "${m%%:*}"/*) inside=1;; esac
+            done
+            case "$src/" in */../*|*/.[Gg][Ii][Tt]/*) inside="";; esac
+            [ -n "$inside" ] || die "$CONF: DOCKER_ARGS has '$a': $src is a path of the VM, not inside the project or VM_MOUNTS, or it is a .git";;
     esac
     P="$a"
 done
 
+# Env files are bash. They are read in a subshell, only NAME=value comes back, and nothing of them is set in this shell.
 ENVS=()
+ENVV=()
+REAL_DIR="$(cd "$DIR" && pwd -P)"
 for f in "${ENV_FILES[@]}"; do
     [ -f "$f" ] || die "$CONF: ENV_FILES has $f, not there"
-    KEY="$ANTHROPIC_API_KEY"
-    set -a; . "$f"; set +a
-    [ -z "$KEY" ] || ANTHROPIC_API_KEY="$KEY"
-    for v in $(sed -n 's/^\(export  *\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' "$f"); do
+    [ ! -L "$f" ] || die "$CONF: ENV_FILES has $f, a symlink"
+    case "$(cd "$(dirname "$f")" && pwd -P)/" in
+        "$REAL_DIR"/*|"$DIR"/*) die "$CONF: ENV_FILES has $f, inside the project. The container writes there, and an env file runs as bash on this machine";;
+    esac
+    NAMES="$(sed -n 's/^\(export  *\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' "$f")"
+    PAIRS="$(set -e; set -a; . "$f" >/dev/null; for v in $NAMES; do printf '%s=%q ' "$v" "${!v}"; done)" || die "$f: reading it failed"
+    eval "ENVV+=($PAIRS)"
+    for v in $NAMES; do
         [ "$v" = ANTHROPIC_API_KEY ] || ENVS+=(-e "$v")
     done
 done
-[ -n "$ANTHROPIC_API_KEY" ] || die "ANTHROPIC_API_KEY is not in the environment and not in ENV_FILES of $CONF"
-export ANTHROPIC_API_KEY
+[ -z "$ANTHROPIC_API_KEY" ] || ENVV+=("ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY")
+HAVE_KEY=""
+for kv in "${ENVV[@]}"; do
+    case "$kv" in ANTHROPIC_API_KEY=?*) HAVE_KEY=1;; esac
+done
+[ -n "$HAVE_KEY" ] || die "ANTHROPIC_API_KEY is not in the environment and not in ENV_FILES of $CONF"
 
 if ! colima status --profile "$PROFILE" >/dev/null 2>&1; then
     say "starting colima profile $PROFILE, it mounts $DIR ${VM_MOUNTS[*]}"
     M=(--mount "$DIR:w")
     for m in "${VM_MOUNTS[@]}"; do M+=(--mount "$m"); done
-    colima start --profile "$PROFILE" --activate=false --ssh-agent=false \
-        --vm-type vz --vz-rosetta --mount-type virtiofs "${VM_ARGS[@]}" "${M[@]}"
+    colima start --profile "$PROFILE" --activate=false \
+        --vm-type vz --vz-rosetta --mount-type virtiofs "${VM_ARGS[@]}" "${M[@]}" --ssh-agent=false
 fi
 
 WANT=" $DIR "
@@ -137,22 +171,32 @@ esac
 
 BAKED=$(cd "$DIR" && cat $BAKED_FILES | cksum | tr ' ' -)
 if [ "$("${DOCKER[@]}" image inspect -f '{{index .Config.Labels "baked"}}' "$IMAGE" 2>/dev/null)" != "$BAKED" ]; then
-    say "$IMAGE is missing in VM $PROFILE, or one of [$BAKED_FILES] changed since it was built. Run:"
+    say "$IMAGE is missing in VM $PROFILE, or one of [$BAKED_FILES] changed since it was built."
+    say "The build runs as root in the VM, with none of the limits of the container. Read [$BAKED_FILES] first, then run:"
     echo "    ${DOCKER[*]} build --label baked=$BAKED -t $IMAGE $DIR"
     exit 1
 fi
 
 HIDE=()
 HIDDEN=""
+# A case-insensitive volume answers to .GIT too, and Linux in the VM takes that for another name: cover every
+# spelling that exists here. All 8 on default APFS, one on a case-sensitive volume.
+SEEN=" "
 while IFS= read -r g; do
-    r="${g#"$DIR"/}"
-    HIDDEN="$HIDDEN$r "
-    if [ -d "$g" ]; then
-        HIDE+=(--tmpfs "$WORKDIR/$r:mode=555,size=4k")
-    else
-        HIDE+=(-v "/dev/null:$WORKDIR/$r:ro")
-    fi
-done < <(find "$DIR" -maxdepth 4 -name .git)
+    HIDDEN="$HIDDEN${g#"$DIR"/} "
+    for v in .git .giT .gIt .gIT .Git .GiT .GIt .GIT; do
+        s="$(dirname "$g")/$v"
+        [ -e "$s" ] || continue
+        r="${s#"$DIR"/}"
+        case "$SEEN" in *" $r "*) continue;; esac
+        SEEN="$SEEN$r "
+        if [ -d "$s" ]; then
+            HIDE+=(--tmpfs "$WORKDIR/$r:mode=555,size=4k")
+        else
+            HIDE+=(-v "/dev/null:$WORKDIR/$r:ro")
+        fi
+    done
+done < <(find "$DIR" -maxdepth 4 -iname .git)
 [ ! -d "$DIR/.git" ] || say ".git is a directory: hidden from the container, still inside what the VM shares. '$(basename "$0") gitout' moves it out"
 
 ENTER="$(cat "$HERE/ccage-enter.sh"; [ ! -f "$ALLOWED/ccage.enter.sh" ] || cat "$ALLOWED/ccage.enter.sh"; echo 'exec "$@"')"
@@ -166,16 +210,34 @@ RUN=(
     "${ENVS[@]}"
     "${DOCKER_ARGS[@]}"
 )
+run() { ( for kv in "${ENVV[@]}"; do export "$kv"; done; exec "${RUN[@]}" "$@" ); }
 say "$NAME: VM $PROFILE shares $DIR, container sees it at $WORKDIR, hidden: ${HIDDEN:-nothing}"
 
 if [ "$1" = "check" ]; then
     [ -z "$(colima ssh --profile "$PROFILE" -- printenv SSH_AUTH_SOCK | tr -d '\r\n')" ] && echo "ok    no ssh agent in the VM" || { echo "FAIL  ssh agent of the host is forwarded into the VM"; BAD=1; }
     PORT=$(colima ssh-config --profile "$PROFILE" 2>/dev/null | awk '$1 == "Port" {print $2}' || true)
-    "${RUN[@]}" --add-host ccage-host:host-gateway -e CCAGE_PROBE_PORT="$PORT" \
+    run --add-host ccage-host:host-gateway -e CCAGE_PROBE_PORT="$PORT" \
         --entrypoint /bin/sh "$IMAGE" -c "$ENTER" ccage-enter sh -c "$(cat "$HERE/ccage-check.sh")" || BAD=1
     [ -z "$BAD" ] && say "check passed" || die "check FAILED"
     exit
 fi
 
 [ "$1" = "bash" ] && CMD=("$@") || CMD=(claude --dangerously-skip-permissions "${CLAUDE_ARGS[@]}" "$@")
-exec "${RUN[@]}" -it --entrypoint /bin/sh "$IMAGE" -c "$ENTER" ccage-enter "${CMD[@]}"
+
+# What git on this machine would run: looked at before and after the session.
+gits() { { find "$DIR" -iname .git 2>/dev/null || true; } | sort; }
+gitsum() {
+    if [ -d "$DIR/.git" ]; then
+        { cat "$DIR/.git/config" "$DIR/.git/hooks"/* 2>/dev/null || true; } | cksum
+    else
+        cksum < "$(part "$DIR/.git")"
+    fi
+}
+GITS="$(gits)"
+GITSUM="$(gitsum)"
+RC=0
+run -it --entrypoint /bin/sh "$IMAGE" -c "$ENTER" ccage-enter "${CMD[@]}" || RC=$?
+NEW="$(comm -13 <(echo "$GITS") <(gits) | tr '\n' ' ')"
+[ -z "${NEW// /}" ] || say "WARNING: a .git that was not there before the session: $NEW. git on this machine runs what its config says, as soon as it enters it or sees it as a submodule. Look before the next git command"
+[ "$(gitsum)" = "$GITSUM" ] || say "WARNING: $DIR/.git changed during the session (the pointer file, or config and hooks). Look before the next git command"
+exit $RC

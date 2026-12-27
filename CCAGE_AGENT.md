@@ -87,8 +87,8 @@ What `ccage.conf` can set:
 | `BAKED_FILES` | `Dockerfile` | project files the image depends on |
 | `VM_ARGS` | `(--cpu 4 --memory 12 --disk 100)` | the size of the VM |
 | `VM_MOUNTS` | `()` | more directories of the Mac, `path` or `path:w` |
-| `ENV_FILES` | `()` | files of `NAME=value` on the Mac, every name goes into the container |
-| `DOCKER_ARGS` | `()` | ports, volumes, `-e`, for `docker run` |
+| `ENV_FILES` | `()` | files of `NAME=value` on the Mac, outside the project, every name goes into the container |
+| `DOCKER_ARGS` | `()` | ports, named volumes, `-e`, for `docker run`. `-v /path` only inside the project or `VM_MOUNTS` |
 | `CLAUDE_ARGS` | `(--effort high)` | for `claude` |
 
 The `Dockerfile`: an edit changes nothing in this session. The next `ccage` sees that the file changed since the
