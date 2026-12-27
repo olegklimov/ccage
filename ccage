@@ -1,0 +1,163 @@
+#!/bin/bash
+set -e -o pipefail
+
+SELF="$0"
+[ ! -L "$SELF" ] || SELF="$(readlink "$SELF")"
+HERE="$(cd "$(dirname "$SELF")" && pwd)"
+DIR="$PWD"
+NAME="$(basename "$DIR")"
+CONF="$DIR/ccage.conf"
+STORE="${CCAGE_ALLOWED:-$HOME/.ccage/allowed}"
+ALLOWED="$STORE$DIR"
+
+say() { echo "[ccage] $*" >&2; }
+die() { say "$*"; exit 1; }
+part() { [ -f "$1" ] && echo "$1" || echo /dev/null; }
+
+[ -f "$CONF" ] || die "no $CONF. Run from a project root, allowed: $(cd "$STORE" 2>/dev/null && find . -name ccage.conf | sed -e 's|^\.||' -e 's|/ccage\.conf$||' | tr '\n' ' ')"
+case "$DIR" in *[[:space:]]*) die "whitespace in $DIR";; esac
+for d in "$HERE" "$STORE"; do
+    case "$d/" in "$DIR"/*) die "$d is inside the project it would mount, what runs in the container could rewrite it. Move it out of $DIR";; esac
+done
+
+if [ "$1" = "allow" ]; then
+    NEW="$(mktemp -d)"
+    trap 'rm -rf "$NEW"' EXIT
+    CHANGED=""
+    [ -f "$ALLOWED/ccage.conf" ] || { CHANGED=1; say "$DIR was never allowed. Allowed means: a VM gets this directory writable, and ccage.conf runs on this machine at every launch"; }
+    for f in ccage.conf ccage.enter.sh; do
+        [ ! -L "$DIR/$f" ] || die "$DIR/$f is a symlink"
+        [ ! -f "$DIR/$f" ] || cat "$DIR/$f" > "$NEW/$f"
+        [ "$(LC_ALL=C tr -d '\11\12\40-\176' < "$(part "$NEW/$f")" | wc -c | tr -d ' ')" = 0 ] || die "$DIR/$f has bytes that are not printable ASCII, a terminal does not show them as they are"
+        diff -u --label "allowed $f" --label "$DIR/$f" "$(part "$ALLOWED/$f")" "$(part "$NEW/$f")" || CHANGED=1
+    done
+    [ -n "$CHANGED" ] || { say "$DIR: nothing changed since it was allowed"; exit; }
+    read -r -p "[ccage] allow this for $DIR? [y/N] " A || true
+    [ "$A" = y ] || die "nothing was allowed"
+    rm -rf "$ALLOWED"
+    mkdir -p "$ALLOWED"
+    cp "$NEW"/* "$ALLOWED"/
+    say "allowed, the copies are in $ALLOWED"
+    exit
+fi
+
+[ -f "$ALLOWED/ccage.conf" ] || die "$DIR was never allowed. '$(basename "$0") allow' shows its ccage.conf and asks"
+for f in ccage.conf ccage.enter.sh; do
+    cmp -s "$(part "$DIR/$f")" "$(part "$ALLOWED/$f")" || die "$DIR/$f is not what was allowed. '$(basename "$0") allow' shows the difference and asks, the allowed copy is $ALLOWED/$f"
+done
+
+IMAGE="$NAME-cc:latest"
+WORKDIR="/workspace/$NAME"
+BAKED_FILES="Dockerfile"
+VM_ARGS=(--cpu 4 --memory 12 --disk 100)
+VM_MOUNTS=()
+ENV_FILES=()
+DOCKER_ARGS=()
+CLAUDE_ARGS=(--effort high)
+. "$ALLOWED/ccage.conf"
+
+PROFILE="ccage-$NAME"
+DOCKER=(docker --context "colima-$PROFILE")
+
+if [ "$1" = "gitout" ]; then
+    OUT="${CCAGE_GITDIRS:-$HOME/.ccage/git}/$NAME.git"
+    [ -d "$DIR/.git" ] || die "$DIR/.git is not a directory, nothing to move"
+    [ ! -e "$DIR/.git/modules" ] || die "$DIR/.git/modules: submodules point into .git by relative path, moving it breaks them"
+    [ ! -e "$OUT" ] || die "$OUT exists"
+    mkdir -p "$(dirname "$OUT")"
+    git -C "$DIR" init -q --separate-git-dir "$OUT"
+    [ -f "$DIR/.git" ] && [ -f "$OUT/HEAD" ] || die "git did not move $DIR/.git to $OUT, look at both"
+    say "$DIR/.git is now a file that points to $OUT"
+    exit
+fi
+
+P=""
+for a in "${DOCKER_ARGS[@]}"; do
+    case "$P" in --network|--net|--pid|--userns|--ipc) a="$P=$a";; esac
+    case "$a" in
+        --privileged|--cap-add*|--device*|*docker.sock*|*containerd.sock*|*unconfined*|--network=host|--net=host|--pid=host|--userns=host|--ipc=host)
+            die "$CONF: DOCKER_ARGS has '$a', ccage does not run a container with that";;
+    esac
+    P="$a"
+done
+
+ENVS=()
+for f in "${ENV_FILES[@]}"; do
+    [ -f "$f" ] || die "$CONF: ENV_FILES has $f, not there"
+    KEY="$ANTHROPIC_API_KEY"
+    set -a; . "$f"; set +a
+    [ -z "$KEY" ] || ANTHROPIC_API_KEY="$KEY"
+    for v in $(sed -n 's/^\(export  *\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' "$f"); do
+        [ "$v" = ANTHROPIC_API_KEY ] || ENVS+=(-e "$v")
+    done
+done
+[ -n "$ANTHROPIC_API_KEY" ] || die "ANTHROPIC_API_KEY is not in the environment and not in ENV_FILES of $CONF"
+export ANTHROPIC_API_KEY
+
+if ! colima status --profile "$PROFILE" >/dev/null 2>&1; then
+    say "starting colima profile $PROFILE, it mounts $DIR ${VM_MOUNTS[*]}"
+    M=(--mount "$DIR:w")
+    for m in "${VM_MOUNTS[@]}"; do M+=(--mount "$m"); done
+    colima start --profile "$PROFILE" --activate=false --ssh-agent=false \
+        --vm-type vz --vz-rosetta --mount-type virtiofs "${VM_ARGS[@]}" "${M[@]}"
+fi
+
+WANT=" $DIR "
+for m in "${VM_MOUNTS[@]}"; do WANT="$WANT${m%%:*} "; done
+SHARES=$(colima ssh --profile "$PROFILE" -- mount | tr -d '\r' | awk '$5 ~ /^(virtiofs|9p|fuse\.sshfs)$/ {print $3, $6}')
+EXTRA=$(echo "$SHARES" | awk -v want="$WANT" -v cache="$HOME/Library/Caches/colima" '
+    $1 == cache && $2 ~ /^\(ro[,)]/ {next}
+    $1 == "/mnt/lima-rosetta" {next}
+    index(want, " " $1 " ") {next}
+    NF {printf "%s %s, ", $1, $2}')
+[ -z "$EXTRA" ] || die "VM $PROFILE shares more of the host than $CONF asks for: $EXTRA. Fix mounts in ~/.colima/$PROFILE/colima.yaml, then: colima stop --profile $PROFILE"
+NL=$'\n'
+case "$NL$SHARES" in
+    *"$NL$DIR (rw"*) ;;
+    *) die "VM $PROFILE does not share $DIR writable. It shares: $(echo "$SHARES" | tr '\n' ' '). colima stop --profile $PROFILE and run again";;
+esac
+
+BAKED=$(cd "$DIR" && cat $BAKED_FILES | cksum | tr ' ' -)
+if [ "$("${DOCKER[@]}" image inspect -f '{{index .Config.Labels "baked"}}' "$IMAGE" 2>/dev/null)" != "$BAKED" ]; then
+    say "$IMAGE is missing in VM $PROFILE, or one of [$BAKED_FILES] changed since it was built. Run:"
+    echo "    ${DOCKER[*]} build --label baked=$BAKED -t $IMAGE $DIR"
+    exit 1
+fi
+
+HIDE=()
+HIDDEN=""
+while IFS= read -r g; do
+    r="${g#"$DIR"/}"
+    HIDDEN="$HIDDEN$r "
+    if [ -d "$g" ]; then
+        HIDE+=(--tmpfs "$WORKDIR/$r:mode=555,size=4k")
+    else
+        HIDE+=(-v "/dev/null:$WORKDIR/$r:ro")
+    fi
+done < <(find "$DIR" -maxdepth 4 -name .git)
+[ ! -d "$DIR/.git" ] || say ".git is a directory: hidden from the container, still inside what the VM shares. '$(basename "$0") gitout' moves it out"
+
+ENTER="$(cat "$HERE/ccage-enter.sh"; [ ! -f "$ALLOWED/ccage.enter.sh" ] || cat "$ALLOWED/ccage.enter.sh"; echo 'exec "$@"')"
+RUN=(
+    "${DOCKER[@]}" run --rm --init
+    --user "$(id -u):$(id -g)"
+    --cap-drop ALL --security-opt no-new-privileges
+    -v "$DIR:$WORKDIR" -w "$WORKDIR"
+    "${HIDE[@]}"
+    -e ANTHROPIC_API_KEY
+    "${ENVS[@]}"
+    "${DOCKER_ARGS[@]}"
+)
+say "$NAME: VM $PROFILE shares $DIR, container sees it at $WORKDIR, hidden: ${HIDDEN:-nothing}"
+
+if [ "$1" = "check" ]; then
+    [ -z "$(colima ssh --profile "$PROFILE" -- printenv SSH_AUTH_SOCK | tr -d '\r\n')" ] && echo "ok    no ssh agent in the VM" || { echo "FAIL  ssh agent of the host is forwarded into the VM"; BAD=1; }
+    PORT=$(colima ssh-config --profile "$PROFILE" 2>/dev/null | awk '$1 == "Port" {print $2}' || true)
+    "${RUN[@]}" --add-host ccage-host:host-gateway -e CCAGE_PROBE_PORT="$PORT" \
+        --entrypoint /bin/sh "$IMAGE" -c "$ENTER" ccage-enter sh -c "$(cat "$HERE/ccage-check.sh")" || BAD=1
+    [ -z "$BAD" ] && say "check passed" || die "check FAILED"
+    exit
+fi
+
+[ "$1" = "bash" ] && CMD=("$@") || CMD=(claude --dangerously-skip-permissions "${CLAUDE_ARGS[@]}" "$@")
+exec "${RUN[@]}" -it --entrypoint /bin/sh "$IMAGE" -c "$ENTER" ccage-enter "${CMD[@]}"
