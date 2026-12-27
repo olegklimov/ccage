@@ -1,54 +1,125 @@
-# ccage: a sandbox for Claude Code on macOS
+# CCage: a sandbox for Claude Code on macOS
 
 Run Claude Code with `--dangerously-skip-permissions` in a locked-down Docker container, inside a Colima VM
-that shares one directory with your Mac: the project. One VM per project, one bash launcher, nothing to install
-in the image except Claude Code.
+that shares one directory with your Mac.
+
+The closest analogy is `venv` for Python projects: it allows you to install project's own dependencies without
+breaking your other python projects. CCage also allows isolation: define your environment as a docker image
+with any dependencies, install any libraries, run whatever is necessary in a VM (not just container)
+that is hard to escape.
 
 ```
 cd ~/code/my-project
+ccage help
+ccage check        # probe the walls from inside: uid, capabilities, seccomp, sockets, mounts, .git, network
+ccage bash         # an interactive shell in the same container
 ccage              # Claude Code, no permission prompts, in the cage
-ccage bash         # a shell in the same container
-ccage check        # probe the walls from inside, exit 1 when one is down
 ```
 
 
-## Why not just `docker run`
+## Better than just Docker Container
 
-A container is a weak wall and a typical Docker VM on a Mac shares the whole home directory. What gets out of
-the container then has your ssh keys, your other repositories and your `.git/hooks`. ccage makes the VM the
-wall and keeps what the VM holds of the host to the minimum:
+A typical Docker VM on a Mac shares your whole home directory, so an agent that escapes the container has your
+ssh keys and all your other projects. With CCage it has one project.
 
-| | |
-|---|---|
-| **One VM per project** | A Colima profile `ccage-<name>` that mounts the project and nothing else. Every launch asks the VM what it really shares, and refuses when it is more. No ssh agent forwarding. Your `default` Colima profile and docker context are not touched. |
-| **Hardened container** | `--cap-drop ALL`, `no-new-privileges`, your uid instead of root, no runtime socket. `--privileged`, `--cap-add`, `--device`, host namespaces in the config: no launch. |
-| **`.git` is hidden** | `git` on the host runs `.git/hooks` and `.git/config`, so a container that writes them runs code on your Mac. Every `.git` is covered by a read-only mount, and `ccage gitout` moves the repository out of the VM altogether. |
-| **The agent cannot change its own cage** | The config is bash that runs on the Mac, and it is in a directory the container writes. So a launch only reads a copy that you allowed: `ccage allow` shows the diff and asks. |
-| **Tested, not assumed** | `ccage check` runs inside the container that is really started and looks: capabilities, seccomp, sockets, mounts, `.git`, network. |
+- **One VM per project**, and the VM mounts that project and nothing else. Checked on every launch.
+- **Hardened container**: no capabilities, `no-new-privileges`, not root, no docker socket.
+- **`.git` is hidden** from the container, see below.
+- **The agent cannot change its own cage**: a changed `ccage.conf` does nothing until you run `ccage allow`.
+- **`ccage check`** tests all of this from inside the real container.
 
-What it does not do: outbound network is open, the API key is in the container, the project itself is writable.
+Not covered: outbound network is open, the API key is in the container, the project itself is writable.
 The full list is under "Open" in [CCAGE.md](CCAGE.md).
+
+
+## Addressed Attack Vectors
+
+### Removes .git
+
+The danger: `git` on your Mac runs the scripts in `.git/hooks` and the commands in `.git/config`. An agent that
+can write there does not need to escape the container, it only waits for your next `git status`.
+
+How it is addressed: every `.git` is covered by an empty read-only mount in the container, so it cannot be read
+or written from inside. `ccage gitout` goes further and moves the repository out of the project, to
+`~/.ccage/git/`, so that an escape into the VM does not reach it either. `git` on the Mac works as before.
+
+NOTE: Claude Code in the cage has no `git`: you review and commit on the Mac.
+
+### The VM shares only the project
+
+The danger: a container escape lands in the Linux VM, and the VM of a default Docker setup mounts your home
+directory. Everything in it is then readable and writable: ssh keys, cloud credentials, other repositories.
+
+How it is addressed: each project gets its own Colima VM that mounts the project directory and nothing else.
+Every launch asks the VM what it really shares with the Mac, and refuses when it is more than `ccage.conf` asks
+for. That catches a VM that was created or edited by hand.
+
+### No ssh agent in the VM
+
+The danger: your Mac runs an ssh agent, a background program that keeps your ssh keys unlocked so that `ssh`
+and `git push` do not ask for the passphrase every time. Colima can make that agent available inside the VM.
+Then anything that runs in the VM can use your keys too: log in to your servers, push to your GitHub
+repositories, all under your name.
+
+How it is addressed: the VM is started with `--ssh-agent=false`, so the agent stays on the Mac. `ccage check`
+verifies it.
+
+### No root, no capabilities
+
+The danger: most kernel and runtime escapes need root in the container or a Linux capability such as
+`CAP_SYS_ADMIN`. Many images also have `su`, `sudo` or a writable `/etc/passwd`, so a non-root user becomes root
+in one step.
+
+How it is addressed: the container runs as your uid with `--cap-drop ALL` and `no-new-privileges`, so setuid
+binaries give nothing. The default seccomp filter stays on.
+
+### No container runtime socket
+
+The danger: a container that can reach `docker.sock` can start a second, privileged container with any
+directory of the VM mounted. That is root in the VM.
+
+How it is addressed: the socket is never mounted. A `ccage.conf` that asks for it, or for `--privileged`,
+`--cap-add`, `--device`, `unconfined` or a host namespace, does not launch.
+
+### The agent cannot rewrite its own cage
+
+The danger: `ccage.conf` is bash that runs on the Mac, and it is in the project, which the agent writes. One
+added line there is code execution on the host at the next launch, or a new mount, or a dropped restriction.
+
+How it is addressed: the launcher never reads the file in the project. `ccage allow` shows you the diff, asks,
+and keeps a copy in `~/.ccage/allowed`, outside of the VM. A launch runs that copy, and refuses when the file
+in the project differs from it. For the same reason the launcher refuses to run when its own directory is
+inside the project.
+
+### The cage is tested, not assumed
+
+The danger: a sandbox is only as good as its actual configuration, and one wrong flag or an old VM silently
+removes a wall.
+
+How it is addressed: `ccage check` starts the same container as a normal launch and probes it from inside:
+uid, capabilities, seccomp, sockets, mounts, `.git`, network. Any `FAIL` line, exit code 1.
 
 
 ## Requirements
 
 - macOS on Apple Silicon (the VM is started with `--vm-type vz --vz-rosetta`)
-- [Colima](https://github.com/abiosoft/colima) and the `docker` CLI: `brew install colima docker`
+- [Colima](https://github.com/abiosoft/colima) and the `docker` CLI
 - `ANTHROPIC_API_KEY` in the environment, or in an env file named in `ccage.conf`
 
 
 ## Install
 
-Clone it somewhere outside of your projects (the launcher refuses to run from inside a directory it would
+Clone this project somewhere outside of your projects (the launcher refuses to run from inside a directory it would
 mount) and put a symlink on the `PATH`:
 
 ```
 git clone https://github.com/olegklimov/ccage ~/ccage
-ln -s ~/ccage/ccage /usr/local/bin/ccage
+ln -s ~/ccage/ccage /usr/local/bin/ccage                     # makes symlink in PATH
+brew install colima docker
 ```
 
 
-## Set up a project
+## Changes to Your Project
 
 1. A `Dockerfile` in the project root, with Claude Code and bash in the image. The smallest one:
 
