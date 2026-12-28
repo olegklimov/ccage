@@ -2,11 +2,13 @@
 
 F1 to F6 are in `ccage`, D1 to D5 in the README. Numbers refer to fixes-plan.md.
 
-What was run: `criticism2/stubtest.sh`, 19 cases, in a throwaway Linux container with bash 5.2 and git 2.43, where
-`colima` and `docker` are stubs. Every case does what the test says it should.
+What was run:
+- `criticism2/stubtest.sh`, 19 cases, in a throwaway Linux container with bash 5.2 and git 2.43, where `colima`
+  and `docker` are stubs. Every case does what the test says it should.
+- On the Mac, 6 of the 7 cases of the last section: a real Colima VM (vz, virtiofs), bash 3.2, Apple git 2.54, a
+  scratch project. One of them found a bug, fixed.
 
-What was not run: anything on the Mac (only `bash -n` under bash 3.2), anything against a real VM, a real
-volume, a real container. See the last section.
+What was not run: the audit on a large project, and Claude Code itself (the sessions were `ccage bash -c ...`).
 
 
 ## Done in code (`ccage`)
@@ -105,18 +107,32 @@ D6 has nowhere to go, `CCAGE.md` no longer exists.
 - Whether husky and lefthook have a second way in besides `core.hooksPath`.
 
 
-## Not tested, run these on the Mac
+## Run on the Mac
 
-The stub test says nothing about Docker, virtiofs, bash 3.2 at run time or Apple git 2.54.
+A scratch project in `/private/tmp`, its own VM (2 CPU, 2 GB), `.git` as a directory, a pty from `script`.
+The VM and the project are deleted.
 
-1. An existing project with `node_modules`: `ccage`. Expect the refusal with the path. Add `VOLUMES`, `ccage allow`,
-   `rm -rf node_modules`, `ccage bash -c 'touch node_modules/x && ls -ld node_modules'`. Expect your uid as owner,
-   and `ls -A node_modules` on the Mac empty.
-2. The same when the image already has a directory at `$WORKDIR/node_modules`: docker copies it into a new
-   volume with its owner, the chown may not be the last word.
-3. `ccage bash -c 'mkdir -p sub/.git'`. Expect `sub/.git___UNTRUSTED` and the three commands.
-4. `ccage bash`, close the terminal window. Then `ccage bash` again. Expect "ended without its audit", and
-   "its container is still running: killed" when it was.
-5. `ccage bash` in two terminals, `mkdir -p two/.git` in the first, exit the second. Expect the rename.
-6. `ccage audit` on a large project, for the time it takes.
-7. `ccage check`: expect the `core.hooksPath` line before the probes of the container.
+1. `node_modules` on the share: refused with the path. With `VOLUMES`, after `rm -rf`: uid 501 owns it in the
+   container, the file written there is in the next session, `ls -A node_modules` on the Mac is empty. Passed.
+2. The image has a directory at `$WORKDIR/node_modules`: FAILED. Docker copied it into the new volume at the
+   first mount, owned by root, after the chown. The container could not write there.
+   Fix: the volumes are mounted with `:nocopy`. A new volume is empty and keeps the owner, whatever the image
+   has at that path. Passed after the fix.
+3. A session makes `sub/.git`: renamed at exit, the three commands printed, `git status` on the Mac shows
+   `?? sub/`. Passed.
+4. The launcher dies with the container alive (`kill -9`, the terminal stays open): the next start says "ended
+   without its audit", "its container is still running: killed", renames. Passed.
+   HUP to the launcher: the audit runs, exit 129, the marker stays. Passed.
+5. Two sessions, the first makes `two/.git`, the second exits: the second one's audit renames it, the first
+   one's marker stays until it ends, `two/.git` is not on the list. Passed.
+6. Not run: `ccage audit` on a large project, for the time it takes.
+7. `ccage check`: the `core.hooksPath` line comes before the probes of the container, all `ok`. Passed.
+
+Seen on the way:
+- A signal to the launcher alone (`kill <pid>`) waits: bash runs the trap when `docker run` returns, so the
+  audit comes when the container ends. A closed terminal ends both at once.
+- When the terminal goes away with the launcher, the container goes too. "Still running: killed" needs the
+  terminal to outlive the launcher.
+- `ccage check` prints `level=fatal msg="exit status 1"` from colima when there is no ssh agent in the VM. Noise.
+- A volume that is on `VOLUMES` and also has files on the Mac gives two lines, `VOLUMES:` and `IGNORED:`, and
+  counts as two paths.
