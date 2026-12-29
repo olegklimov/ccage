@@ -61,8 +61,9 @@ or 755 (images always 644), deletions with unlink. Each arrival is counted and l
   failed call, or a stopped answer flags all of them. No review above 200k of diff;
 - a question comes when something is flagged, the diff is above 50k, `--live` was switched off, or plain
   `--review` reviewed text (not with `--review-and-accept`): accept all, delete flagged, quarantine
-  flagged, quarantine everything. With nothing flagged the question is accept or reject; reject means
-  nothing arrives and the container's versions are deleted. Without a terminal: quarantine everything;
+  flagged, quarantine everything. With nothing flagged the question is accept, reject or quarantine;
+  reject means nothing arrives and the container's versions are deleted. Without a terminal, or on
+  ctrl-C at the question: quarantine everything;
 - the quarantine is `~/Library/ccage/quarantine.noindex/<project>/<time>-<name>/` with `old/`, `new/`,
   `text.diff`, a `MANIFEST`, and a printed prompt for an independent agent;
 - files changed on both sides: the Mac keeps its own, and ccage offers to put the container's versions on
@@ -183,11 +184,15 @@ All in `ccage.py`, after the first run with Claude Code in the container.
 - The list keeps the row per file. The `N files changed, ...` line and the `create mode`, `delete mode`
   and `mode change` lines are gone, so the sample in the section above is out of date in that. A new
   executable bit is no longer shown anywhere.
-- With nothing flagged the question is `nothing flagged: [a]ccept, [r]eject?`. Reject: nothing arrives,
+- With nothing flagged the question is `nothing flagged: [a]ccept, [r]eject, [q]uarantine?`. Reject: nothing arrives,
   the container's versions are removed from the upper layer, the last line says `N rejected and deleted`.
   With flags the four choices are as before.
 - When the question comes only because plain `--review` reviewed text, the line before it says
   `use --review-and-accept to skip this question in the future`.
+- Ctrl-C at the question quarantines everything and prints the prompt for an independent agent. Before,
+  it gave `no import: .` (the empty text of the interrupt) and left the upper layer for the next exit.
+  Ctrl-C elsewhere during the import still does that, the line now says `no import: interrupted`.
+  Ctrl-C at the branch question is a "no".
 - `review_examples.py` follows the new signatures of `choose()` and `ask()`.
 
 **Tested:** `try2-diffstat.py` for the list, `ask()` with scripted answers. **Not tested:** a run with a

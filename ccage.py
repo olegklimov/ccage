@@ -452,20 +452,22 @@ def choose(items, flags, note, hint=False):
 
 
 def ask(flagged=True, hint=False):
-    """With flags: a, d, q or e. With none: a, or r (nothing arrives, the container's versions are deleted)."""
+    """With flags: a, d, q or e. With none: a, r (nothing arrives, the container's versions are deleted) or
+    q, returned as e. Ctrl-C and the end of input are e, quarantine everything."""
     if not sys.stdin.isatty():
         say('no terminal to ask: quarantine everything')
         return 'e'
     if hint:
         say('use --review-and-accept to skip this question in the future')
-    text = '[a]ccept all, [d]elete flagged, [q]uarantine flagged, quarantine [e]verything' if flagged else 'nothing flagged: [a]ccept, [r]eject'
+    text = '[a]ccept all, [d]elete flagged, [q]uarantine flagged, quarantine [e]verything' if flagged else 'nothing flagged: [a]ccept, [r]eject, [q]uarantine'
     while True:
         try:
             a = input('ccage: %s? ' % text).strip()
-        except EOFError:
+        except (EOFError, KeyboardInterrupt):
+            sys.stderr.write('\r\n')
             return 'e'
-        if a in (('a', 'd', 'q', 'e') if flagged else ('a', 'r')):
-            return a
+        if a in (('a', 'd', 'q', 'e') if flagged else ('a', 'r', 'q')):
+            return a if flagged or a != 'q' else 'e'
 
 
 def quarantine(items, flags):
@@ -506,7 +508,7 @@ def branch(mine):
     try:
         if not sys.stdin.isatty() or input('ccage: put the container\'s versions on branch %s? [y/N] ' % name).strip() != 'y':
             raise EOFError
-    except EOFError:
+    except (EOFError, KeyboardInterrupt):
         say('they stay in the upper layer of "%s", the next exit asks again' % S.cname)
         return False
     env = dict(os.environ, GIT_INDEX_FILE=os.path.join(S.state, 'index.%d' % os.getpid()))
@@ -798,7 +800,7 @@ def main():
         done = finish()
     except (Refused, KeyboardInterrupt, SystemExit) as e:
         say('no import: %s. What the container changed stays in the upper layer of "%s", the next exit imports it'
-            % (e or type(e).__name__, S.cname))
+            % (e if isinstance(e, Refused) else 'interrupted', S.cname))
         if S.log:       # what --live brought before this
             diffstat(logged())
             say('%d files arrived from the container' % S.arrived)
