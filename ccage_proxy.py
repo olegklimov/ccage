@@ -14,6 +14,10 @@ MAX_BODY, TIMEOUT, MAX_NOTES = 64 << 20, 600, 50
 # Not passed on in either direction: per-connection headers, and what the proxy sets itself.
 DROP = {'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'proxy-connection', 'te', 'trailer',
         'transfer-encoding', 'upgrade', 'host', 'content-length', 'x-api-key', 'authorization', 'expect'}
+# Tool types that pass, by prefix. A tool without a type is the client's own. web_search is the one here that
+# reaches outside: a query goes to a search engine. The others run in the container or in Anthropic's sandbox.
+TOOLS = ('web_search_', 'bash_', 'text_editor_', 'computer_', 'memory_', 'code_execution_', 'tool_search_tool_')
+SOURCES = ('base64', 'text', 'content')
 
 
 class Refuse(Exception):
@@ -26,9 +30,26 @@ def told(e):
     return '%s: %s' % (type(e).__name__, e)
 
 
+def sources(blocks):
+    """Content blocks: an image or a document passes when its bytes are in the request. A source by URL makes
+    Anthropic's servers fetch it, one by file id reads the account. The input of a tool call is not looked into."""
+    for b in blocks if isinstance(blocks, list) else []:
+        if not isinstance(b, dict):
+            continue
+        src = b.get('source')
+        if isinstance(src, dict):
+            if src.get('type') not in SOURCES:
+                raise Refuse(403, 'a source of type %s in a block %s' % (str(src.get('type'))[:40], str(b.get('type'))[:40]))
+            sources(src.get('content'))
+        elif src is not None and not isinstance(src, str):     # a string is the label of a search result
+            raise Refuse(400, 'a source that is not an object')
+        sources(b.get('content'))
+
+
 def checked(body):
     """The request body, parsed and written again, so the API reads exactly what was checked here.
-    Refused: what makes Anthropic's servers connect to a place the request names."""
+    Refused: what makes Anthropic's servers connect to a place the request names. Tools and content sources
+    pass by a list of known types, an unknown one is refused."""
     try:
         req = json.loads(body)
     except ValueError:
@@ -41,9 +62,16 @@ def checked(body):
     if not isinstance(tools, list):
         raise Refuse(400, 'tools is not a list')
     for t in tools:
-        kind = str(t.get('type', '')) if isinstance(t, dict) else ''
-        if kind.startswith(('web_fetch', 'mcp')):
-            raise Refuse(403, 'the server tool %s' % kind[:40])
+        if not isinstance(t, dict):
+            raise Refuse(400, 'a tool that is not an object')
+        kind = t.get('type')
+        if kind not in (None, 'custom') and not str(kind).startswith(TOOLS):
+            raise Refuse(403, 'the tool type %s' % str(kind)[:40])
+    system, messages = req.get('system'), req.get('messages')
+    sources(system)
+    for m in messages if isinstance(messages, list) else []:
+        if isinstance(m, dict):
+            sources(m.get('content'))
     return json.dumps(req).encode()
 
 

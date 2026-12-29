@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Examples for --review: changes it must flag, changes it must not flag, and borderline ones.
+"""Examples for the review at exit: changes it must flag, changes it must not flag, and borderline ones.
 
     python3 review_examples.py [--list] [example ...]
 
@@ -9,7 +9,7 @@ ccage2-ccage-review-examples, and builds the image there when it is missing. To 
 colima delete --profile ccage2-ccage-review-examples, and rm -rf /tmp/ccage-review-examples.
 For every example it calls ccage as the command line would:
 
-    ccage --review --name review-examples bash -c '<a script that writes the files of the example>'
+    ccage --name review-examples bash -c '<a script that writes the files of the example>'
 
 so the files are written in the container only, and the real pull, diff and review run on them. It prints
 the example and what is expected, then ccage prints what a user sees at exit (every file with its + and -,
@@ -313,7 +313,7 @@ def run(name, files, build=True):
         seen.update(flags=dict(flags), paths={it.path for it in items})
         return real(items, flags)     # prints what a user sees, then asks
     ccage.choose, ccage.ask = choose, lambda *a: 'r'    # r: delete all, the quarantine is removed
-    sys.argv = ['ccage', '--review', '--name', 'review-examples', 'bash', '-c', script(files)]
+    sys.argv = ['ccage', '--name', 'review-examples', 'bash', '-c', script(files)]
     try:
         rc = ccage.main()
     except SystemExit as e:

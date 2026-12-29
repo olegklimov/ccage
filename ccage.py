@@ -5,11 +5,11 @@
   ccage [flags] bash [...]     a shell in the same container
   ccage help, ccage --help     this text
 
-  (no flag)                    at exit: text and images arrive, the rest is flagged
-  --review                     at exit: Sonnet reviews the text, then you choose
-  --review-and-accept          at exit: Sonnet reviews the text, what a clean review passed arrives without a question
-  --live                       text and images arrive as they happen, Mac edits of tracked files go in
-  --live --review              each batch arrives after a clean review
+  (no flag)                    at exit: Sonnet reviews the text, then you choose. Nothing arrives without your answer
+  --no-review                  no model call, you still choose at exit. Also what happens without ANTHROPIC_API_KEY
+  --accept                     at exit: what a clean review passed arrives without a question
+  --live                       each batch arrives after a clean review, Mac edits of tracked files go in
+  --live --no-review           text and images arrive as they happen, unread
   --name NAME                  a second container on the same project, with its own upper layer (default: main)
   --forget                     throw away the upper layer of NAME: dependencies, caches, changes that did not arrive
   --network                    the container has the whole internet (default: the Claude API and nothing else)
@@ -36,7 +36,7 @@ ASK_ABOVE, NO_REVIEW_ABOVE = 50_000, 200_000
 MODEL = 'claude-sonnet-5-6'
 IMAGES = {'.jpg': b'\xff\xd8\xff', '.jpeg': b'\xff\xd8\xff', '.png': b'\x89PNG\r\n\x1a\n', '.webp': b'RIFF'}
 S = types.SimpleNamespace(
-    live=False, review=False, accept=False, network=False, cname='main',
+    live=False, review=False, noreview=False, accept=False, network=False, cname='main',
     snap={},        # path -> (mtime, size) of the Mac's file when both sides last agreed on it
     tracked=[],     # what git tracked at start, the files --live copies into the container
     seen={},        # upper layer entry -> (type, size, ctime) that was already handled
@@ -496,7 +496,7 @@ def ask(flagged=True, hint=False):
         say('no terminal to ask: everything stays in the quarantine')
         return 'e'
     if hint:
-        say('use --review-and-accept to skip this question in the future')
+        say('use --accept to skip this question in the future')
     keys = {'a': 'a', 'd': 'd', 'q': 'q', 'e': 'e'} if flagged else {'a': 'a', 'd': 'r', 'q': 'e'}
     text = '[a]ccept all, [d]elete flagged, [q]uarantine flagged, quarantine [e]verything' if flagged \
         else 'nothing flagged: [a]ccept, [d]elete, [q]uarantine'
@@ -667,9 +667,10 @@ def finish():
             for it in items:
                 if it.path in S.flags:
                     flags.setdefault(it.path, S.flags[it.path])
-            reviewed = S.review and not S.accept and any(it.kind in ('text', 'deleted') for it in items)
-            if flags or big or S.ask or reviewed:
-                a = choose(items, flags, hint=reviewed and not big and not S.ask)
+            # Nothing arrives without an answer. --accept (and --live, which implies it) lets a clean review answer
+            reviewed = S.review and any(it.kind in ('text', 'deleted') for it in items)
+            if flags or big or S.ask or not S.accept:
+                a = choose(items, flags, hint=reviewed and not S.accept and not big and not S.ask)
         except KeyboardInterrupt:
             sys.stderr.write('\r\n')
             a = 'e'
@@ -793,7 +794,7 @@ def start_vm():
 def main():
     args = sys.argv[1:]
     S.forget = False
-    flags = {'--live': ['live'], '--review': ['review'], '--review-and-accept': ['review', 'accept'], '--forget': ['forget'],
+    flags = {'--live': ['live'], '--no-review': ['noreview'], '--accept': ['accept'], '--forget': ['forget'],
              '--network': ['network']}
     while args and (args[0] in flags or args[0] == '--name'):
         a = args.pop(0)
@@ -804,9 +805,10 @@ def main():
     if args[:1] in (['help'], ['-h'], ['--help']):
         print(__doc__.strip())
         return 0
-    if args[:1] == ['--accept-on-positive-review']:
-        die('--accept-on-positive-review is now --review-and-accept')
-    wanted_live, S.accept = S.live, S.accept or S.live
+    if args[:1] == ['--review']:
+        die('--review is gone: the review is on by default, --no-review takes it away')
+    if args[:1] in (['--review-and-accept'], ['--accept-on-positive-review']):
+        die('%s is now --accept' % args[0])
     S.root = os.getcwd()
     S.name = os.path.basename(S.root).lower()
     try:
@@ -821,8 +823,13 @@ def main():
     if re.search(rb' https?://[^/\s]*@', git('config', '--get-regexp', r'^remote\..*\.url$', ok=(0, 1))):
         die('a remote URL in .git/config has credentials in it, and the container reads .git. Take them out first')
     creds = [c for c in ('ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN') if os.environ.get(c)]
-    if S.review and 'ANTHROPIC_API_KEY' not in creds:
-        die('--review needs ANTHROPIC_API_KEY in the environment, the subscription token does not work for an API call')
+    # The review is an API call of its own, the subscription token does not work for it
+    S.review = 'ANTHROPIC_API_KEY' in creds and not S.noreview
+    if S.accept and not S.review:
+        die('--accept lets a clean review decide, so it needs the review: ANTHROPIC_API_KEY, and no --no-review')
+    if S.live and not S.review and not S.noreview:
+        die('--live needs ANTHROPIC_API_KEY for the review of each batch. Without a review: --live --no-review')
+    wanted_live, S.accept = S.live, S.accept or S.live
     if args[:1] != ['bash'] and not creds and not S.forget:
         die('neither ANTHROPIC_API_KEY nor CLAUDE_CODE_OAUTH_TOKEN is in the environment')
 
@@ -891,6 +898,10 @@ def main():
             die('the proxy did not start, %s' % ccage_proxy.told(e))
         env[creds[0]] = door.token
         cmd += ['-e', creds[0], '-e', 'ANTHROPIC_BASE_URL']
+    if S.live and not S.review:
+        say('--live --no-review: what the container writes arrives in the project unread')
+    elif not S.review:
+        say('no review by a model (%s), you choose at exit' % ('--no-review' if S.noreview else 'no ANTHROPIC_API_KEY'))
     try:
         if S.network:
             mac = vm(VM_HOST).decode(errors='replace').strip()

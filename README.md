@@ -10,7 +10,7 @@ leaking your code, this is for you.
 ```
 cd ~/code/my-project
 ccage                    # Claude Code in the cage, no permission prompts
-ccage --review           # the same, a model reviews the changes at exit
+ccage --no-review        # the same, no model reads the changes at exit, you still choose
 ccage bash               # a shell in the same container
 ccage help
 ```
@@ -79,8 +79,11 @@ ccage: nothing flagged: [a]ccept, [d]elete, [q]uarantine?
 
 - Text and images can arrive. Everything else (binaries, archives) is flagged and you are asked.
 - Never taken: symlinks, special files, files above 20M, names that are not UTF-8.
-- With `--review`, one model call reads the diff and flags what looks like an attack: commands that
-  download and run code, hooks, editor tasks, secrets being read, text that talks to the reviewer.
+- One model call reads the diff and flags what looks like an attack: commands that download and run code,
+  hooks, editor tasks, secrets being read, text that talks to the reviewer. Then you choose: nothing
+  arrives without your answer.
+- `--no-review` takes the model call away, and so does a missing `ANTHROPIC_API_KEY`. The question stays.
+- `--accept` takes the question away: what a clean review passed arrives. Then a model is the only reader.
 - Quarantined files stay outside the project. CCage prints a prompt to paste into an independent agent on
   the Mac, which reviews them and prints the `cp` commands.
 - A file you changed on the Mac during the run keeps your version. The container's version can go to a
@@ -90,8 +93,8 @@ ccage: nothing flagged: [a]ccept, [d]elete, [q]uarantine?
 ## Live mode
 
 ```
-ccage --live
-ccage --live --review    # each batch arrives after a clean review
+ccage --live                 # each batch arrives after a clean review
+ccage --live --no-review     # each batch arrives unread
 ```
 
 Normally the project on the Mac does not change until the container exits. With `--live` the two sides stay
@@ -105,8 +108,8 @@ in step while Claude Code works, so you can watch in your editor and edit along.
 - A file changed on both sides keeps the Mac's version until the exit.
 - Only one container per project can be live.
 
-Without `--review`, nobody reads what arrives live. It is in your project the moment it is written, where
-your editor and build tools can run it.
+In live mode a model is the only reader, and you are not asked. With `--no-review` nobody reads: a change
+is in your project the moment it is written, where your editor and build tools can run it.
 
 
 ## Install
@@ -133,7 +136,8 @@ Python 3.9 or newer, standard library only.
    Dependencies belong here too: the cage has no network for `pip install` or `npm install`. The first
    launch starts the VM and prints the `docker build` command. Read the Dockerfile, then run it.
 3. A credential in the environment: `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` for a subscription
-   (`claude setup-token` prints one). `--review` needs the API key.
+   (`claude setup-token` prints one). The review needs the API key: with the token alone there is no
+   model call, you choose at exit, and `--live` wants `--no-review` said.
 
 
 ## How strong it actually is?
@@ -146,26 +150,28 @@ access stops it, because you can't run a model dangerous enough on a local CPU.
 
 | How you run CCage      | Random destructive actions | Supply chain malware                    | Superintelligent agent                |
 |------------------------|----------------------------|-----------------------------------------|---------------------------------------|
-| default                | ✅                          | ⚠️ cannot steal or send, can plant code | ⚠️ the same, and it disguises it well |
-| `--review`             | ✅                          | ✅ short of a disguised change           | ⚠️ one model call will not catch it   |
-| `--review-and-accept`  | ✅                          | ⚠️ a model decides, nobody else looks   | ❌                                     |
-| `--live`               | ✅                          | ❌ arrives in a second, unread           | ❌                                     |
-| `--live --review`      | ✅                          | ⚠️ a model decides, nobody else looks   | ❌                                     |
+| default                | ✅                          | ✅ short of a disguised change           | ⚠️ one model call will not catch it   |
+| `--no-review`          | ✅                          | ⚠️ can plant code, you are the reader   | ⚠️ the same, and it disguises it well |
+| `--accept`             | ✅                          | ⚠️ a model decides, nobody else looks   | ❌                                     |
+| `--live`               | ✅                          | ⚠️ a model decides, nobody else looks   | ❌                                     |
+| `--live --no-review`   | ✅                          | ❌ arrives in a second, unread           | ❌                                     |
 | `--network`            | ✅                          | ❌ sends your project out                | ❌                                     |
 
 
 ## 🚨 Limitations
 
 **What you accept, you run.** A change that arrives in the project is run by your editor, your build tools,
-your test runner and you. `--review` is one model call: it catches plain attacks, not a well disguised one.
+your test runner and you. The review is one model call: it catches plain attacks, not a well disguised one.
 Read the diff, or quarantine and let an independent agent read it.
 
 Also:
 
 - With `--network`, the container can send the project anywhere. The API key is still not in it.
 - Through the proxy, the container can spend on your account for as long as the run lasts.
-- The proxy refuses API requests that make Anthropic's servers connect out (`mcp_servers`, the `web_fetch`
-  tool). It is a list of known ones, a new one would pass. Web search passes: a query reaches a search engine.
+- The proxy refuses API requests that make Anthropic's servers connect out: `mcp_servers`, images and
+  documents given by URL or file id, and every tool type that is not on its short list (`web_fetch` is not).
+  Content block types are not on a list, a new one that fetches would pass. Web search passes: a query
+  reaches a search engine.
 - In the cage, Claude Code's WebFetch and remote MCP servers do not work. WebSearch does.
 - A container escape lands in the VM, which has the network and reaches `127.0.0.1` of the Mac. Kernel
   flaws are not addressed, keep Colima current.
