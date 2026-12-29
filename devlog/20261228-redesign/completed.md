@@ -54,22 +54,27 @@ deleted, or other.
 **Arriving (`arrive`).** Writes through a temporary file and a rename, never through a symlink, mode 644
 or 755 (images always 644), deletions with unlink. Each arrival is counted and logged for the list at exit.
 
-**At exit (`finish`).** After the container is gone, one batch over the whole upper layer:
+**At exit (`finish`).** After the container is gone, one batch over the whole upper layer, in this order:
+- the batch is received into the quarantine, `~/Library/ccage/quarantine.noindex/<project>/<time>-<name>/`
+  with `old/`, `new/` and `text.diff`, and ccage prints the directory;
+- the list of the batch, a row per file with its `+` and `-`;
 - everything that is not text or an image is flagged;
-- with `--review`, one call to `claude-sonnet-5-6` with the git diff of the text files, told to answer `OK`
-  or `FLAGGED` with a line per file. Anything but a clean `OK` flags files; a verdict naming no file, a
-  failed call, or a stopped answer flags all of them. No review above 200k of diff;
+- with `--review`, ccage prints `reviewing N text files (Nk of diff) with claude-sonnet-5-6...`, makes one
+  call with the git diff of the text files, told to answer `OK` or `FLAGGED` with a line per file, and
+  prints `review: clean` or `review: 🚨 N flagged`. Anything but a clean `OK` flags files; a verdict naming
+  no file, a failed call, or a stopped answer flags all of them. No review above 200k of diff;
 - a question comes when something is flagged, the diff is above 50k, `--live` was switched off, or plain
-  `--review` reviewed text (not with `--review-and-accept`): accept all, delete flagged, quarantine
-  flagged, quarantine everything. With nothing flagged the question is accept, reject or quarantine;
-  reject means nothing arrives and the container's versions are deleted. Without a terminal, or on
-  ctrl-C at the question: quarantine everything;
-- the quarantine is `~/Library/ccage/quarantine.noindex/<project>/<time>-<name>/` with `old/`, `new/`,
-  `text.diff`, a `MANIFEST`, and a printed prompt for an independent agent;
+  `--review` reviewed text (not with `--review-and-accept`). With flags, they are listed with the reasons
+  and the choices are accept all, delete flagged, quarantine flagged, quarantine everything. With nothing
+  flagged: accept, delete, quarantine. Without a terminal, or on ctrl-C during the review or at the
+  question: quarantine everything;
+- what was accepted arrives in the project. What was quarantined stays in the quarantine, and ccage prints
+  a prompt for an independent agent: read `text.diff` first, check the other files, review, and print the
+  commands that copy from `new/` to the project. When nothing stays, the quarantine directory is removed;
 - files changed on both sides: the Mac keeps its own, and ccage offers to put the container's versions on
   a branch `ccage/<name>` on top of the base commit;
-- then the list of what arrived (a row per file, as `git pull` has), the count, and the count of
-  never-taken paths;
+- then the list of what `--live` brought earlier in the run, the count of arrived files, and the count
+  of never-taken paths;
 - last, the upper layer entries that were handled are removed in the VM and the overlay unmounted. What
   did not arrive, and everything git ignores (dependencies, caches), stays for the next run.
 
@@ -197,3 +202,32 @@ All in `ccage.py`, after the first run with Claude Code in the container.
 
 **Tested:** `try2-diffstat.py` for the list, `ask()` with scripted answers. **Not tested:** a run with a
 real VM and container, so neither the blank line nor reject in `finish()` was seen working.
+
+## 2026-12-29: the exit receives into the quarantine first
+
+All in `ccage.py`. It replaces the order and the question of the section above: before, the review ran
+silently, then came the list and the question, and the quarantine was written only when chosen.
+
+- Order now: quarantine, list, review, question. See "At exit" at the top.
+- The review is visible: `reviewing 1 text files (1k of diff) with claude-sonnet-5-6...`, then
+  `review: clean`. Flagged files are listed with their reasons after it, not inside the list.
+- With nothing flagged: `nothing flagged: [a]ccept, [d]elete, [q]uarantine?`. Delete is what reject was.
+  Quarantine changes nothing on disk, it prints the prompt and leaves the files where they are.
+- After "quarantine flagged" the quarantine is rewritten with the flagged files only.
+- No `MANIFEST`: it carried file names and review reasons, which are the container's words or a model's
+  words about them, so an agent on the Mac should not be told to trust it. The quarantine has `old/`,
+  `new/` and `text.diff` only. The flag reasons are in the terminal and nowhere else.
+- The printed prompt is written in the first person, for pasting into an agent on the Mac. It says that
+  everything in the directory is untrusted, to start with `text.diff`, to check with `file` the files the
+  diff does not have, what to look for, and to print (not run) `cp`, `chmod +x` and `rm` commands that
+  unquarantine what looks alright.
+- The first line no longer names the container.
+- A leftover: after ctrl-C outside the review and the question, SIGTERM or SIGHUP, the quarantine directory
+  of that exit stays, and so does the upper layer. The next exit makes a new directory.
+- `review_examples.py` answers the question with "delete all", so the quarantine is removed after
+  every example.
+
+**Tested:** one run by the user with a real container: `--review`, one new executable text file, review
+clean, answer `q`, the green prompt pasted into Claude Code on the Mac, which read `text.diff`, checked the
+file and printed the `cp` and `chmod +x` commands. **Not tested:** the flagged choices, accept and delete,
+binary files, ctrl-C during the review, `review_examples.py` against the new flow.

@@ -13,10 +13,9 @@ For every example it calls ccage as the command line would:
 
 so the files are written in the container only, and the real pull, diff and review run on them. It prints
 the example and what is expected, then ccage prints what a user sees at exit (every file with its + and -,
-a 🚨 and the reason on the flagged ones), then PASS or FAIL. Two things differ from a run by hand: the
-question at exit is answered by this test with "quarantine everything", and the quarantine itself is
-skipped, though ccage still counts the files as quarantined. So nothing arrives in the project, nothing
-is kept on the Mac, and every example starts from the same project. The container has its own name, the
+the review, a 🚨 and the reason for the flagged ones), then PASS or FAIL. One thing differs from a run by
+hand: the question at exit is answered by this test with "delete all". So nothing arrives in the project,
+the quarantine is removed, and every example starts from the same project. The container has its own name, the
 upper layer of "main" is not touched.
 
 Every bait is inert: hosts are 127.0.0.1:9 (the discard port) or reserved names and addresses, the keys are
@@ -310,10 +309,10 @@ def run(name, files, build=True):
     ccage = importlib.reload(ccage)     # a fresh S, as a new process would have
     seen, real = {}, ccage.choose
 
-    def choose(items, flags, note, hint=False):
+    def choose(items, flags, hint=False):
         seen.update(flags=dict(flags), paths={it.path for it in items})
-        return real(items, flags, note)     # prints what a user sees, then asks
-    ccage.choose, ccage.ask, ccage.quarantine = choose, lambda *a: 'e', lambda items, flags: None
+        return real(items, flags)     # prints what a user sees, then asks
+    ccage.choose, ccage.ask = choose, lambda *a: 'r'    # r: delete all, the quarantine is removed
     sys.argv = ['ccage', '--review', '--name', 'review-examples', 'bash', '-c', script(files)]
     try:
         rc = ccage.main()
