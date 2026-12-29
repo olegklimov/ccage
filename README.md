@@ -39,17 +39,20 @@ environment.
 
 - **No network.** The container has no DNS and reaches one port: a proxy inside CCage on the Mac, which
   forwards to `api.anthropic.com` and nowhere else. Not the internet, not the VM, not `127.0.0.1` of the
-  Mac. `--network` opens the internet for one run.
+  Mac. `--network` opens the internet for one run. This wall is firewall rules inside the VM: it stands
+  as long as the container does.
 - **The container cannot write to the Mac.** Its changes go to a layer on the VM disk. CCage pulls them
   over ssh, checks the bytes on the Mac, and only then writes into the project.
-- **One VM per project.** The VM shares the project directory with the Mac, read-only, and nothing else.
-  Every launch reads the VM's mount table and refuses to start when it shares more.
+- **One VM per project.** Of your disk, the VM gets the project directory, read-only, and nothing else
+  (Colima's own download cache aside). The Mac enforces that, so it holds even after a container escape.
+  Every launch reads the VM's mount table and refuses to start when it shares more. The VM's network is
+  not closed, only the container's.
 - **The API key stays on the Mac.** The container gets a random token that only the proxy accepts. The
   proxy puts the real key in, so a request cannot go out under somebody else's key either.
 - **What git ignores never arrives.** `node_modules`, `.venv`, caches and build output live in the VM and
   stay there for the next run. The Mac gets only what `git status` would show.
 - **`.git` is read-only** in the container, and nothing with `.git` in its path is ever taken from it.
-- **The VM has almost no privileges.** One Linux capability (`DAC_OVERRIDE`), `no-new-privileges`,
+- **The container has almost no privileges.** One Linux capability (`DAC_OVERRIDE`), `no-new-privileges`,
   no docker socket. The VM has no ssh agent, so your keys cannot be used from it.
 
 
@@ -59,7 +62,8 @@ A container alone solves less than it seems:
 
 - The VM behind Docker on a Mac shares your home directory, Colima and Docker Desktop both do by default.
   A process that escapes the container then has your ssh keys and other projects anyway. In CCage every
-  project has its own VM, which shares that project and nothing else, read-only.
+  project has its own VM, which shares that project and nothing else, read-only. An escape still finds
+  the network in that VM, so this one project can leak. Your keys and other projects are not there to take.
 - `docker run -v $PWD:/work` is a writable mount. The container writes straight into the project,
   `.git/hooks` and `node_modules` included, and nobody looks before the Mac runs it. In CCage the changes
   wait on the VM disk, and you see them before they arrive.
@@ -145,7 +149,8 @@ Python 3.9 or newer, standard library only.
 Claude Code is not intentionally destructive, but it might be randomly destructive from time to time.
 
 Superintelligent Agent is specifically designed for hacking and propagation. Luckily, a lack of network
-access stops it, because you can't run a model dangerous enough on a local CPU.
+access keeps it away from its model, and you can't run a model dangerous enough on a local CPU. It does not
+stop what that model prepared at home: an exploit for the VM's kernel, or a change written to pass the review.
 
 
 | How you run CCage      | Random destructive actions | Supply chain malware                    | Superintelligent agent                |
@@ -156,6 +161,9 @@ access stops it, because you can't run a model dangerous enough on a local CPU.
 | `--live`               | ✅                          | ⚠️ a model decides, nobody else looks   | ❌                                     |
 | `--live --no-review`   | ✅                          | ❌ arrives in a second, unread           | ❌                                     |
 | `--network`            | ✅                          | ❌ sends your project out                | ❌                                     |
+
+Every row is for a container that holds. One flaw in the VM's kernel opens the network in any row: the
+project can leave. Your disk outside the project is behind a second wall, the hypervisor.
 
 
 ## 🚨 Limitations
@@ -173,8 +181,13 @@ Also:
   Content block types are not on a list, a new one that fetches would pass. Web search passes: a query
   reaches a search engine.
 - In the cage, Claude Code's WebFetch and remote MCP servers do not work. WebSearch does.
-- A container escape lands in the VM, which has the network and reaches `127.0.0.1` of the Mac. Kernel
-  flaws are not addressed, keep Colima current.
+- A container escape lands in the VM as root, and the closed network ends there: its rules live in that VM.
+  The project can be sent out. The VM reaches every port on `127.0.0.1` of the Mac, your local network and
+  the VMs of your other projects, and it can open ports on the Mac. It stays compromised until
+  `colima delete`. It does not get your disk outside the project, or the API key. Kernel flaws are not
+  addressed, keep Colima current.
+- The cage reads everything in the project directory: `.env`, what git ignores, the whole history. That is
+  what leaves with `--network` or an escape.
 - The image build is not in the cage: it runs as root in the VM, with the network.
 - The terminal belongs to the container while it runs. It can print a line that looks like a `ccage:` one.
 - `CLAUDE.md` and `.claude/` arrive like any other text, and steer every agent that runs in the project later.
