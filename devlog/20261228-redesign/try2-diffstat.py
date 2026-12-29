@@ -36,6 +36,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert ccage.arrive(batch) == []
     assert not os.path.exists(os.path.join(S.root, 'gone.txt')) and not os.path.exists(os.path.join(S.root, 'old.png'))
     assert os.path.exists(os.path.join(S.root, 'hello.world'))
-    ccage.diffstat()
+    ccage.diffstat(ccage.logged())
+    ccage.diffstat(ccage.logged(skip={'big.txt'}), {'run.sh': 'review: a reason', 'gone.txt': 'review: another'})
     ccage.say('%d files arrived from the container' % S.arrived)
     assert S.arrived == 12 and len(S.log) == 10

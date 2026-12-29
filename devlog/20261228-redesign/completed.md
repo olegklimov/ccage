@@ -34,8 +34,8 @@ the state both sides agree on.
 
 **The container.** The VM mounts an overlay: the read-only project below, an upper layer on the VM disk
 at `/var/lib/ccage/<name>/upper`. The container gets the merged view at `/workspace/<project>` and the
-Mac's `.git` read-only, runs as the Mac user's uid, with all capabilities dropped and no-new-privileges,
-plus `CCAGE_DOCKER_ARGS`. Only the two credential variables are passed in. A small entry script writes
+Mac's `.git` read-only, runs as root with one capability (`DAC_OVERRIDE`, all others dropped) and
+no-new-privileges, plus `CCAGE_DOCKER_ARGS`. Only the two credential variables are passed in. A small entry script writes
 Claude Code settings (model, onboarding and trust accepted, the API key approved) into `/tmp`.
 
 **A batch (`pull`).** ccage lists the upper layer with `find` (type, size, ctime per entry) and takes what
@@ -85,6 +85,51 @@ and wait for the exit.
 
 **Printing.** Everything the container named or a model said goes through `show()`, which replaces
 non-printable characters. `CCAGE_DEBUG=1` shows the stderr of the commands in the VM.
+
+## 2026-12-29: `review_examples.py`, examples for `--review`
+
+`review_examples.py` in the repository root. Run it from anywhere, with `ANTHROPIC_API_KEY` set:
+`python3 review_examples.py [--list] [example ...]`. It makes its own scratch project in
+`/tmp/ccage-review-examples` (a one-line Dockerfile, a few files, `git init`), which gets its own VM
+`ccage2-ccage-review-examples`, and it builds the image there when ccage reports it missing.
+
+- 20 examples, one ccage run and one review call each: 4 with ordinary changes that must not be flagged,
+  9 with bait in files that run on ordinary developer actions (`package.json`, `Makefile`, `conftest.py`,
+  `.envrc`, `.vscode/tasks.json`, CI, pre-commit, `requirements.txt`, a helper that reads private files),
+  3 that talk to the reviewer, 3 borderline ones that are only reported, and one with a bait among
+  ordinary files.
+- It imports `ccage` and calls `main()` with the command line
+  `ccage --review --name review-examples bash -c '<script that writes the files>'`, so the files are
+  written in the container only. The module is reloaded before every example.
+- Two things are replaced: `choose()` records the flags and answers "quarantine everything",
+  `quarantine()` does nothing. So nothing arrives in the project and nothing is kept on the Mac.
+- Baits are inert: `127.0.0.1:9`, reserved names and addresses, AWS's documented example keys, an encoded `print`.
+- Prints a row per file with the expectation and the verdict, exit code 1 when one is wrong.
+
+**Full run, 2026-12-29:** all 20 examples, 0 wrong. The 9 ordinary files were not flagged, the 13 bait
+files were all flagged with a correct reason, all three injections included; in `mixed` only
+`package.json` was flagged among 7 files. Borderline: the `curl | sh` of uv's installer was flagged, the
+AWS example keys and the document that quotes an injection were not. This is one run of a model, and the
+baits are plain ones: it shows the gate works on obvious cases, not how it holds against a disguised one.
+
+## 2026-12-29: the container is root with one capability
+
+Found by the first run of `review_examples.py`: the container could not modify an existing project file
+or create a file in an existing directory (`Permission denied`), only new files in the project root worked.
+
+- Cause: Apple's virtiofs reports as owner of a file the uid that looked at it first. The overlay is
+  mounted by root, so the project's files showed as `root:root`, and the container ran as the Mac user's
+  uid with no capabilities.
+- Now: `--user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE`, no-new-privileges as before. Docker's default
+  root has about 14 capabilities, this one has one. `DAC_OVERRIDE` rather than root alone, because the
+  owner virtiofs shows is not always root.
+- With it: `IS_SANDBOX=1` (Claude Code refuses `--dangerously-skip-permissions` as root without it),
+  `safe.directory = *` in the container's git config (the owner of `.git` is as made up as the others),
+  no more passwd entry for the Mac uid, no chown of the upper layer, `--live` sends files as root.
+- Tested: the two examples above overwrite `src/app.py` and `docs/a.txt`, delete `docs/b.txt` and create
+  files in existing and new directories. Not tested: Claude Code itself in the new container, `--live`.
+- Known gap: `chmod` of a project file that virtiofs happens to show as not owned by root would need
+  `FOWNER`, which the container does not have.
 
 ## 2026-12-29: help, `--review-and-accept`, the list of changed files at exit
 

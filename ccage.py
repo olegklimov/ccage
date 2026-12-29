@@ -73,7 +73,6 @@ def git(*args, data=None, env=None, ok=(0,)):
 
 VM_MOUNT = '''set -e
 mkdir -p "$1/upper" "$1/work" "$1/merged"
-chown "$3" "$1/upper"
 ! mountpoint -q "$1/merged" || umount "$1/merged"
 mount -t overlay overlay -o "lowerdir=$2,upperdir=$1/upper,workdir=$1/work,redirect_dir=off,metacopy=off,index=off" "$1/merged"'''
 VM_LIST = 'cd "$1/upper" && shift && exec find . -mindepth 1 "$@"'
@@ -299,10 +298,15 @@ def arrive(items):
     return failed
 
 
-def diffstat():
-    """Lists what arrived during the whole run the way git pull does: a bar of + and - per file, then the counts."""
-    rows = [(p, a.old, b.data, a.oldexe, b.exe, b.kind) for p, (a, b) in sorted(S.log.items())
-            if a.old != b.data or (b.data is not None and b.kind != 'image' and a.oldexe != b.exe)]
+def logged(skip=()):
+    """What arrived during the whole run, as rows for diffstat: from before the first arrival of a file to its last."""
+    return [(p, a.old, b.data, a.oldexe, b.exe, b.kind) for p, (a, b) in sorted(S.log.items()) if p not in skip
+            and (a.old != b.data or (b.data is not None and b.kind != 'image' and a.oldexe != b.exe))]
+
+
+def diffstat(rows, flags={}):
+    """Lists changes the way git pull does: a bar of + and - per file, then the counts. Rows are
+    (path, old, new, old executable, new executable, kind). Flagged files get a 🚨 and the reason below."""
     if not rows:
         return
     tmp, counts = tempfile.mkdtemp(dir=S.state), {}
@@ -332,7 +336,9 @@ def diffstat():
             stat = ('%d %s%s%s%s%s' % (a + d, green, '+' * bars[0], red, '-' * bars[1], plain)).rstrip()
         else:
             stat = 'Bin %d -> %d bytes' % (len(old or b''), len(new or b''))
-        lines.append(' %-*s | %s' % (width, names[i], stat))
+        lines.append('%s%-*s | %s' % ('🚨 ' if p in flags else '   ' if flags else ' ', width, names[i], stat))
+        if p in flags:
+            lines.append('       %s' % show(flags[p]))
         modes = ['100755' if x and kind != 'image' else '100644' for x in (oldexe, exe)]
         if old is None:
             notes.append(' create mode %s %s' % (modes[1], names[i]))
@@ -454,11 +460,11 @@ def dialog(flags):
 
 def choose(items, flags, note):
     say('%d files from the container "%s"%s' % (len(items), S.cname, note))
-    for it in sorted(items, key=lambda it: it.path not in flags)[:40]:
-        say('  %s %s%s' % ('🚨' if it.path in flags else '  ', show(it.path),
-                           ': ' + show(flags[it.path]) if it.path in flags else ''))
-    if len(items) > 40:
-        say('     and %d more' % (len(items) - 40))
+    diffstat([(it.path, it.old, it.data, it.oldexe, it.exe, it.kind) for it in sorted(items, key=lambda it: it.path)], flags)
+    return ask()
+
+
+def ask():
     if not sys.stdin.isatty():
         say('no terminal to ask: quarantine everything')
         return 'e'
@@ -563,7 +569,7 @@ def sync_in():
             if now is None or now == S.snap.get(p) or p in S.told or os.path.islink(f) or not os.path.isfile(f):
                 continue
             info = tar.gettarinfo(f, arcname=p)
-            info.uid, info.gid, info.uname, info.gname = os.getuid(), os.getgid(), '', ''
+            info.uid, info.gid, info.uname, info.gname = 0, 0, '', ''
             with open(f, 'rb') as h:
                 tar.addfile(info, h)
             S.snap[p], n = now, n + 1
@@ -603,18 +609,30 @@ def finish():
     for it in items:
         if it.path in S.flags:
             flags.setdefault(it.path, S.flags[it.path])
-    took = items
+    took, shown, rest = items, set(), []
     reviewed = S.review and not S.accept and any(it.kind in ('text', 'deleted') for it in items)
     if items and (flags or big or S.ask or reviewed):
         a = choose(items, flags, note)
+        shown = {it.path for it in items}
+        flagged = [it for it in items if it.path in flags]
         if a in 'qe':
-            quarantine(items if a == 'e' else [it for it in items if it.path in flags], flags)
+            quarantine(items if a == 'e' else flagged, flags)
+            rest.append('%d quarantined' % len(items if a == 'e' else flagged))
+        if a == 'd' and flagged:
+            rest.append('%d flagged and deleted' % len(flagged))
         took = items if a == 'a' else [] if a == 'e' else [it for it in items if it.path not in flags]
     kept = set(arrive(took))
-    if mine and not branch(mine):
-        kept.update(it.path for it in mine)
-    diffstat()
-    say('%d files arrived from the container%s' % (S.arrived - earlier, ', %d earlier' % earlier if earlier else ''))
+    if kept:
+        rest.append('%d could not be written' % len(kept))
+    if mine:
+        on_branch = branch(mine)
+        rest.append('%d changed on both sides and %s' % (len(mine), 'went to a branch' if on_branch else 'wait in the upper layer'))
+        if not on_branch:
+            kept.update(it.path for it in mine)
+    if earlier:
+        rest.append('%d earlier' % earlier)
+    diffstat(logged(skip=shown))    # what the question did not list already
+    say('%d files arrived from the container%s' % (S.arrived - earlier, ''.join(', ' + r for r in rest)))
     if S.bad:
         say('never taken: %d paths, %s' % (len(S.bad), ', '.join(sorted(set(S.bad.values())))))
     return {p for p in done if not any(k == p or k.startswith(p + '/') for k in kept)}
@@ -622,11 +640,13 @@ def finish():
 
 # ---- Start
 
+# The container is root with one capability, DAC_OVERRIDE. The shared files show whatever owner virtiofs made up
+# (the uid that looked first, so mostly root, not always), a user without the capability cannot write them.
+# IS_SANDBOX: Claude Code refuses --dangerously-skip-permissions as root without it.
 ENTER = '''set -e
-getent passwd "$(id -u)" >/dev/null 2>&1 || [ ! -w /etc/passwd ] || echo "user:x:$(id -u):$(id -g):user:/tmp:/bin/bash" >> /etc/passwd
-getent group "$(id -g)" >/dev/null 2>&1 || [ ! -w /etc/group ] || echo "user:x:$(id -g):" >> /etc/group
-export HOME=/tmp CLAUDE_CODE_DISABLE_MOUSE=1 CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1
+export HOME=/tmp IS_SANDBOX=1 CLAUDE_CODE_DISABLE_MOUSE=1 CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1
 mkdir -p "$HOME/.claude"
+printf '[safe]\\n\\tdirectory = *\\n' >> "$HOME/.gitconfig"
 echo '{"model": "claude-fable-5-2", "effortLevel": "high", "autoCompactEnabled": false, "fileCheckpointingEnabled": false, "preferredNotifChannel": "notifications_disabled", "skipAutoPermissionPrompt": true}' > "$HOME/.claude/settings.json"
 APPROVED=""
 [ -z "$ANTHROPIC_API_KEY" ] || APPROVED="\\"$(printf %s "$ANTHROPIC_API_KEY" | tail -c 20)\\""
@@ -756,11 +776,11 @@ def main():
     for p in git('ls-files', '-z', '-co', '--exclude-standard').decode(errors='surrogateescape').split('\0')[:-1]:
         S.snap[p] = stamp(p)
 
-    vm(VM_MOUNT, S.root, '%d:%d' % (os.getuid(), os.getgid()))
+    vm(VM_MOUNT, S.root)
     subprocess.run(S.docker + ['rm', '-f', 'ccage-' + S.cname], capture_output=True)
     work = '/workspace/' + S.name
-    cmd = S.docker + ['run', '--rm', '--init', '--name', 'ccage-' + S.cname, '--user', '%d:%d' % (os.getuid(), os.getgid()),
-                      '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '-w', work,
+    cmd = S.docker + ['run', '--rm', '--init', '--name', 'ccage-' + S.cname, '--user', '0:0',
+                      '--cap-drop', 'ALL', '--cap-add', 'DAC_OVERRIDE', '--security-opt', 'no-new-privileges', '-w', work,
                       '-v', S.vmdir + '/merged:' + work, '-v', '%s/.git:%s/.git:ro' % (S.root, work)]
     for c in creds:
         cmd += ['-e', c]
@@ -786,7 +806,7 @@ def main():
         say('no import: %s. What the container changed stays in the upper layer of "%s", the next exit imports it'
             % (e or type(e).__name__, S.cname))
         if S.log:       # what --live brought before this
-            diffstat()
+            diffstat(logged())
             say('%d files arrived from the container' % S.arrived)
     finally:
         S.done.set()
