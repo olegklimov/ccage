@@ -71,6 +71,21 @@ A container alone solves less than it seems:
   can leave. In CCage the container reaches one proxy on the Mac, and the key stays there.
 
 
+## Better than a VS Code dev container
+
+A dev container is there so that every developer on a team works with the same tools and libraries. It
+is not built to hold anything in:
+
+- The project is a writable mount. A change is on the Mac the moment it is written. In CCage it waits
+  on the VM disk until you answer.
+- VS Code forwards your ssh agent and git credentials into the container, so code there can push as you.
+  In CCage neither is in the container or in the VM.
+- The container has the internet. In CCage it reaches one proxy.
+- The editor on the Mac trusts its server in the container. Microsoft's own docs warn that a compromised
+  remote can run code on the local machine through that connection. CCage has no such channel: files
+  come out over ssh and are checked on the Mac.
+
+
 ## At exit
 
 ```
@@ -148,22 +163,26 @@ Python 3.9 or newer, standard library only.
 
 Claude Code is not intentionally destructive, but it might be randomly destructive from time to time.
 
-Superintelligent Agent is specifically designed for hacking and propagation. Luckily, a lack of network
-access keeps it away from its model, and you can't run a model dangerous enough on a local CPU. It does not
-stop what that model prepared at home: an exploit for the VM's kernel, or a change written to pass the review.
+SI malware is malware driven by a superintelligent agent, built for hacking and spreading. It needs its
+model, and the cage has no network to reach it: a model dangerous enough does not run on a local CPU. The
+one model it can reach is Claude, through the proxy, on your account. The cage does not stop what the
+malware's model prepared at home: an exploit for the VM's kernel, or a change written to pass the review.
 
 
-| How you run CCage      | Random destructive actions | Supply chain malware                    | Superintelligent agent                |
-|------------------------|----------------------------|-----------------------------------------|---------------------------------------|
-| default                | ✅                          | ✅ short of a disguised change           | ⚠️ one model call will not catch it   |
-| `--no-review`          | ✅                          | ⚠️ can plant code, you are the reader   | ⚠️ the same, and it disguises it well |
-| `--accept`             | ✅                          | ⚠️ a model decides, nobody else looks   | ❌                                     |
-| `--live`               | ✅                          | ⚠️ a model decides, nobody else looks   | ❌                                     |
-| `--live --no-review`   | ✅                          | ❌ arrives in a second, unread           | ❌                                     |
-| `--network`            | ✅                          | ❌ sends your project out                | ❌                                     |
+| How you run CCage | Random destruction | Generic supply chain malware            | Generic SI malware                     | Malware with knowledge of you      |
+|-------------------|--------------------|-----------------------------------------|----------------------------------------|------------------------------------|
+| default           | ✅                  | ✅ the review catches it, you look       | ✅ cannot reach its model, only Claude  | ❌ only you can stop it             |
+| `--accept`        | ✅                  | ⚠️ the review catches only the obvious  | ⚠️ the same                            | ❌❌ can be tuned to pass the review |
+| `--live`          | ✅                  | ⚠️ the review catches only the obvious  | ⚠️ the same                            | ❌❌                                 |
+| `--network`       | ✅                  | ⚠️ sends your project out               | ⚠️ the same                            | ❌❌                                 |
+| `--no-review`     | ✅                  | ❌❌ no check, files can run on arrival   | ❌❌                                     | ❌❌                                 |
 
-Every row is for a container that holds. One flaw in the VM's kernel opens the network in any row: the
-project can leave. Your disk outside the project is behind a second wall, the hypervisor.
+Malware that breaks out of the container gets the network of the VM. That is hard: it needs a flaw in the
+VM's kernel, so keep Colima current. With the network the project can leave, and the malware reaches its
+model: generic malware becomes SI malware. It can then quickly craft a file that passes the review.
+
+Your disk outside the project is behind a second wall, the hypervisor. Breaking through it is hard even
+for an SI agent.
 
 
 ## 🚨 Limitations
