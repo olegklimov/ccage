@@ -21,31 +21,36 @@ ccage help
 Your project pulls in hundreds of libraries, and every one of them runs code on your Mac: at install, at
 import, in the test run. One rogue release among them is enough, and it runs as you:
 
-- It steals your passwords: ssh keys, cloud credentials, the API keys in your environment.
-- It sends your code out, this project and the ones next to it.
-- It stays. A git hook or an editor task it wrote runs again later, after the library is long removed.
+- It steals your passwords: ssh keys, cloud credentials, crypto, your banking and social media passwords if you
+  are stupid enough to have those on the same computer. You don't have a phone backup with 2FA on the very same computer, right?
+- It sends your code out, your current project and the ones next to it.
+- It stays. A good piece of malware hides itself, too.
 
 Claude Code with `--dangerously-skip-permissions` adds an agent that runs any command without asking. It
 does not have to be rogue itself: a line hidden in a web page, an issue or the README of a dependency can
 talk it into the same things.
 
 
-## What the cage is
+## What it does
 
-- **One VM per project.** The VM shares the project directory with the Mac, read-only, and nothing else.
-  Every launch reads the VM's mount table and refuses to start when it shares more.
-- **The container cannot write to the Mac.** Its changes go to a layer on the VM disk. CCage pulls them
-  over ssh, checks the bytes on the Mac, and only then writes into the project.
+CCage uses Colima, which is a Linux virtual machine that in turn runs Docker. That allows to set up a strong
+defense and still use Dockerfile (that you might already have in your project) to define a suitable
+environment.
+
 - **No network.** The container has no DNS and reaches one port: a proxy inside CCage on the Mac, which
   forwards to `api.anthropic.com` and nowhere else. Not the internet, not the VM, not `127.0.0.1` of the
   Mac. `--network` opens the internet for one run.
+- **The container cannot write to the Mac.** Its changes go to a layer on the VM disk. CCage pulls them
+  over ssh, checks the bytes on the Mac, and only then writes into the project.
+- **One VM per project.** The VM shares the project directory with the Mac, read-only, and nothing else.
+  Every launch reads the VM's mount table and refuses to start when it shares more.
 - **The API key stays on the Mac.** The container gets a random token that only the proxy accepts. The
   proxy puts the real key in, so a request cannot go out under somebody else's key either.
 - **What git ignores never arrives.** `node_modules`, `.venv`, caches and build output live in the VM and
   stay there for the next run. The Mac gets only what `git status` would show.
 - **`.git` is read-only** in the container, and nothing with `.git` in its path is ever taken from it.
-- **A small container.** One capability (`DAC_OVERRIDE`), `no-new-privileges`, no docker socket, no ssh
-  agent in the VM.
+- **The VM has almost no privileges.** One Linux capability (`DAC_OVERRIDE`), `no-new-privileges`,
+  no docker socket. The VM has no ssh agent, so your keys cannot be used from it.
 
 
 ## Better than plain Docker
@@ -131,7 +136,25 @@ Python 3.9 or newer, standard library only.
    (`claude setup-token` prints one). `--review` needs the API key.
 
 
-## 🚨 Not addressed
+## How strong it actually is?
+
+Claude Code is not intentionally destructive, but it might be randomly destructive from time to time.
+
+Superintelligent Agent is specifically designed for hacking and propagation. Luckily, a lack of network
+access stops it, because you can't run a model dangerous enough on a local CPU.
+
+
+| How you run CCage      | Random destructive actions | Supply chain malware                    | Superintelligent agent                |
+|------------------------|----------------------------|-----------------------------------------|---------------------------------------|
+| default                | ✅                          | ⚠️ cannot steal or send, can plant code | ⚠️ the same, and it disguises it well |
+| `--review`             | ✅                          | ✅ short of a disguised change           | ⚠️ one model call will not catch it   |
+| `--review-and-accept`  | ✅                          | ⚠️ a model decides, nobody else looks   | ❌                                     |
+| `--live`               | ✅                          | ❌ arrives in a second, unread           | ❌                                     |
+| `--live --review`      | ✅                          | ⚠️ a model decides, nobody else looks   | ❌                                     |
+| `--network`            | ✅                          | ❌ sends your project out                | ❌                                     |
+
+
+## 🚨 Limitations
 
 **What you accept, you run.** A change that arrives in the project is run by your editor, your build tools,
 your test runner and you. `--review` is one model call: it catches plain attacks, not a well disguised one.
