@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ccage"
+version = "0.2.0"
+description = "Claude Code in a container that cannot write to the Mac"
+readme = "README.md"
+requires-python = ">=3.9"
+
+[project.scripts]
+ccage = "ccage:main"
+
+[tool.setuptools]
+py-modules = ["ccage"]

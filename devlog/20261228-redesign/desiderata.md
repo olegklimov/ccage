@@ -59,7 +59,6 @@ on >200k of diff, dont even run review
 
 ## Container to Mac: the pipe
 
-- The upper layer is the list of changes. No watcher in the container.
 - The Mac pulls: `ccage` runs the shell in the VM over `colima ssh`, it reads the upper layer and writes a
   stream to the pipe. The VM has no writable mount on the Mac.
 - At exit that is one pass, after the container is gone. In `--live` it is a loop: after an event it waits
@@ -97,8 +96,8 @@ Decided by the bytes of a file, the name alone says nothing.
     ccage --live               # text and images arrive as they happen
     ccage --live --review      # each batch arrives after a clean review
 
-- `--accept-on-positive-review`: with `--review`, what a clean review passed arrives without a question.
-  Without it the choice comes at every exit, next to the verdict. `--live --review` implies it.
+- `--review-and-accept`: `--review`, and what a clean review passed arrives without a question.
+  With plain `--review` the choice comes at every exit, next to the verdict. `--live --review` implies it.
 - Import at exit and live import are the same procedure, with one batch or many.
 - One `--live` container per project. A second one is refused at start.
 - `--live` also copies Mac to container: mtimes of the tracked files are collected at start, a tracked
@@ -126,8 +125,8 @@ Decided by the bytes of a file, the name alone says nothing.
 
 ## The choice at exit
 
-Comes when something is flagged (the rest, or text the review flagged), after `--review` without
-`--accept-on-positive-review`, and after a diff above 50k. The terminal lists the flagged files with the
+Comes when something is flagged (the rest, or text the review flagged), after plain `--review` (not
+`--review-and-accept`), and after a diff above 50k. The terminal lists the flagged files with the
 reason, then asks once:
 
 - accept: everything arrives
