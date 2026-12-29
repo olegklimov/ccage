@@ -16,13 +16,27 @@ ccage help
 ```
 
 
+## Dangers
+
+Your project pulls in hundreds of libraries, and every one of them runs code on your Mac: at install, at
+import, in the test run. One rogue release among them is enough, and it runs as you:
+
+- It steals your passwords: ssh keys, cloud credentials, the API keys in your environment.
+- It sends your code out, this project and the ones next to it.
+- It stays. A git hook or an editor task it wrote runs again later, after the library is long removed.
+
+Claude Code with `--dangerously-skip-permissions` adds an agent that runs any command without asking. It
+does not have to be rogue itself: a line hidden in a web page, an issue or the README of a dependency can
+talk it into the same things.
+
+
 ## What the cage is
 
 - **One VM per project.** The VM shares the project directory with the Mac, read-only, and nothing else.
   Every launch reads the VM's mount table and refuses to start when it shares more.
-- **The container cannot write to the Mac.** Its changes go to a layer on the VM disk. ccage pulls them
+- **The container cannot write to the Mac.** Its changes go to a layer on the VM disk. CCage pulls them
   over ssh, checks the bytes on the Mac, and only then writes into the project.
-- **No network.** The container has no DNS and reaches one port: a proxy inside ccage on the Mac, which
+- **No network.** The container has no DNS and reaches one port: a proxy inside CCage on the Mac, which
   forwards to `api.anthropic.com` and nowhere else. Not the internet, not the VM, not `127.0.0.1` of the
   Mac. `--network` opens the internet for one run.
 - **The API key stays on the Mac.** The container gets a random token that only the proxy accepts. The
@@ -32,6 +46,20 @@ ccage help
 - **`.git` is read-only** in the container, and nothing with `.git` in its path is ever taken from it.
 - **A small container.** One capability (`DAC_OVERRIDE`), `no-new-privileges`, no docker socket, no ssh
   agent in the VM.
+
+
+## Better than plain Docker
+
+A container alone solves less than it seems:
+
+- The VM behind Docker on a Mac shares your home directory, Colima and Docker Desktop both do by default.
+  A process that escapes the container then has your ssh keys and other projects anyway. In CCage every
+  project has its own VM, which shares that project and nothing else, read-only.
+- `docker run -v $PWD:/work` is a writable mount. The container writes straight into the project,
+  `.git/hooks` and `node_modules` included, and nobody looks before the Mac runs it. In CCage the changes
+  wait on the VM disk, and you see them before they arrive.
+- A container has the internet, and the agent needs the API key inside it, so both the code and the key
+  can leave. In CCage the container reaches one proxy on the Mac, and the key stays there.
 
 
 ## At exit
@@ -48,25 +76,32 @@ ccage: nothing flagged: [a]ccept, [d]elete, [q]uarantine?
 - Never taken: symlinks, special files, files above 20M, names that are not UTF-8.
 - With `--review`, one model call reads the diff and flags what looks like an attack: commands that
   download and run code, hooks, editor tasks, secrets being read, text that talks to the reviewer.
-- Quarantined files stay outside the project. ccage prints a prompt to paste into an independent agent on
+- Quarantined files stay outside the project. CCage prints a prompt to paste into an independent agent on
   the Mac, which reviews them and prints the `cp` commands.
 - A file you changed on the Mac during the run keeps your version. The container's version can go to a
   branch `ccage/<name>`.
 
 
-## Flags
+## Live mode
 
-| | |
-|---|---|
-| (none) | at exit: text and images arrive, the rest is flagged |
-| `--review` | at exit: a model reviews the text, then you choose |
-| `--review-and-accept` | the same, and what a clean review passed arrives without a question |
-| `--live` | text and images arrive as they happen, your edits of tracked files go in |
-| `--network` | the container has the whole internet |
-| `--name NAME` | a second container on the same project, with its own layer |
-| `--forget` | throw away the layer of NAME: dependencies, caches, changes that did not arrive |
+```
+ccage --live
+ccage --live --review    # each batch arrives after a clean review
+```
 
-Environment: `CCAGE_VM_ARGS` (default `--cpu 4 --memory 12 --disk 100`), `CCAGE_DOCKER_ARGS`, `CCAGE_DEBUG=1`.
+Normally the project on the Mac does not change until the container exits. With `--live` the two sides stay
+in step while Claude Code works, so you can watch in your editor and edit along.
+
+- Container to Mac: about once a second, the text and images the container changed arrive in the project,
+  after the same checks as at exit and without a question.
+- Mac to container: your edits of files that git tracks go into the container.
+- It turns itself off when a file needs your decision: one that is not text and not an image, or a batch
+  the review flagged. The container goes on, its changes wait for the exit, and you are asked there.
+- A file changed on both sides keeps the Mac's version until the exit.
+- Only one container per project can be live.
+
+Without `--review`, nobody reads what arrives live. It is in your project the moment it is written, where
+your editor and build tools can run it.
 
 
 ## Install
