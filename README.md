@@ -5,12 +5,12 @@ cannot reach the internet. It works on a copy-on-write view of your project insi
 exits, you see what it changed and decide what arrives in the project.
 
 If you worry about an AI agent doing weird stuff, or about one of the hundreds of libraries in your project
-having malware in it, this is for you.
+potentially having malware in it, this is for you.
 
 ```
 cd ~/code/my-project
 ccage                    # Claude Code in the cage, no permission prompts
-ccage --no-review        # the same, no model reads the changes at exit, you still choose
+ccage --live             # changes arrive from the sandbox to your editor, after automatic review
 ccage bash               # a shell in the same container
 ccage help
 ```
