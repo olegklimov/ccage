@@ -6,7 +6,7 @@ never in the container, and a request cannot go out under somebody else's key.
 
 Standard library only, one thread per request.
 """
-import hmac, http.client, http.server, json, secrets, threading
+import hmac, http.client, http.server, json, secrets, socketserver, sys, threading
 
 UPSTREAM = 'api.anthropic.com'
 PATHS = {('POST', '/v1/messages'), ('POST', '/v1/messages/count_tokens')}
@@ -19,6 +19,11 @@ DROP = {'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
 class Refuse(Exception):
     def __init__(self, status, why):
         self.status, self.why = status, why
+
+
+def told(e):
+    """An error with its class, and for a failed system call the number and the text: ConnectionRefusedError: [Errno 61] ..."""
+    return '%s: %s' % (type(e).__name__, e)
 
 
 def checked(body):
@@ -84,8 +89,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 up.request(self.command, self.path, body, head)
                 ans = up.getresponse()
             except (OSError, http.client.HTTPException) as e:
-                proxy.note('no answer from %s: %s' % (UPSTREAM, type(e).__name__))
-                return self.answer(502, 'no answer from %s: %s' % (UPSTREAM, e))
+                proxy.note('no answer from %s, %s' % (UPSTREAM, told(e)), failed=True)
+                return self.answer(502, 'no answer from %s, %s' % (UPSTREAM, told(e)))
             proxy.passed += 1
             sized = ans.getheader('content-length')
             self.send_response(ans.status)
@@ -96,15 +101,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header(*(('content-length', sized) if sized else ('transfer-encoding', 'chunked')))
             self.end_headers()
             while True:
-                piece = ans.read1(65536)        # what is there now: a streamed answer is passed on as it comes
+                try:
+                    piece = ans.read1(65536)        # what is there now: a streamed answer is passed on as it comes
+                except (OSError, http.client.HTTPException) as e:
+                    proxy.note('the answer of %s broke off, %s' % (UPSTREAM, told(e)), failed=True)
+                    return      # without the end of the body: the client sees that it is not whole
                 if not piece:
                     break
                 self.wfile.write(piece if sized else b'%x\r\n%s\r\n' % (len(piece), piece))
                 self.wfile.flush()
             if not sized:
                 self.wfile.write(b'0\r\n\r\n')
-        except (OSError, http.client.HTTPException):
-            pass        # the container hung up, or the API did in the middle: the missing end tells the client
+        except OSError:
+            proxy.hangups += 1      # the container closed the connection, as Claude Code does when a request is cancelled
         finally:
             up.close()
 
@@ -114,8 +123,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
+    def server_bind(self):
+        # Not HTTPServer's: that one asks the resolver for the name of 127.0.0.1 (socket.getfqdn), a lookup
+        # nobody needs here, slow on some Macs, and the suspect for the "find devices on local networks" question.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
     def handle_error(self, request, client_address):       # no traceback into the container's terminal
-        pass
+        self.proxy.note(told(sys.exc_info()[1]), failed=True)
 
 
 class Proxy:
@@ -123,17 +138,19 @@ class Proxy:
 
     def __init__(self, cred):
         self.cred, self.token = cred, 'sk-ant-ccage-' + secrets.token_hex(32)
-        self.passed, self.notes, self.mutex = 0, {}, threading.Lock()
+        self.passed, self.hangups, self.notes, self.fails, self.mutex = 0, 0, {}, {}, threading.Lock()
         self.server = Server(('127.0.0.1', 0), Handler)
         self.server.proxy = self
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def note(self, what):
-        """Counted for the lines at exit. The words are the container's: print them through show()."""
+    def note(self, what, failed=False):
+        """Counted for the lines at exit: notes is what was refused, fails is what went wrong.
+        The words can be the container's: print them through show()."""
+        notes = self.fails if failed else self.notes
         with self.mutex:
-            if what in self.notes or len(self.notes) < MAX_NOTES:
-                self.notes[what] = self.notes.get(what, 0) + 1
+            if what in notes or len(notes) < MAX_NOTES:
+                notes[what] = notes.get(what, 0) + 1
 
     def close(self):
         self.server.shutdown()

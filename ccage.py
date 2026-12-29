@@ -885,7 +885,10 @@ def main():
     env, door = dict(os.environ), None
     if creds:
         real = os.environ[creds[0]]
-        door = ccage_proxy.Proxy({'x-api-key': real} if creds[0] == 'ANTHROPIC_API_KEY' else {'authorization': 'Bearer ' + real})
+        try:
+            door = ccage_proxy.Proxy({'x-api-key': real} if creds[0] == 'ANTHROPIC_API_KEY' else {'authorization': 'Bearer ' + real})
+        except OSError as e:
+            die('the proxy did not start, %s' % ccage_proxy.told(e))
         env[creds[0]] = door.token
         cmd += ['-e', creds[0], '-e', 'ANTHROPIC_BASE_URL']
     try:
@@ -944,9 +947,10 @@ def main():
             say('the rules of the closed network were not updated: %s' % e)
         if door:
             door.close()
-            if door.notes:      # the words are the container's
-                say('the proxy passed %s to the Claude API and refused: %s' % (count(door.passed, 'request'), ', '.join(
-                    '%s (%d)' % (show(k), n) for k, n in sorted(door.notes.items())[:10])))
+            for word, notes in (('refused', door.notes), ('failed', door.fails)):      # the words can be the container's
+                if notes:
+                    say('the proxy passed %s to the Claude API and %s: %s' % (count(door.passed, 'request'), word, ', '.join(
+                        '%s (%d)' % (show(k), n) for k, n in sorted(notes.items())[:10])))
     return rc
 
 

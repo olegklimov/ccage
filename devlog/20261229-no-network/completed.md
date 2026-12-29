@@ -74,7 +74,35 @@ are on `docker0` only.
 - `--live` and `review_examples.py` with the new code.
 - A VM restart between runs (the rules are set again at every start, so it should not matter).
 
-**Known gaps:**
+## 2026-12-29: the "find devices on local networks" question, errors of the proxy
+
+The first run by the user (`python3.14 ~/ccage/ccage.py --review`) brought the macOS question
+`Allow "Python" to find devices on local networks?`, before the banner of Claude Code. The answer was
+"Don't Allow". The session started all the same and ccage printed no error.
+
+- **The cause is not proven.** The suspect: `http.server.HTTPServer` asks the resolver for the name of
+  `127.0.0.1` when it binds (`socket.getfqdn`). It is the one network step of the proxy that runs at start
+  and whose denial breaks nothing, which fits what was seen. The system log had nothing on it.
+- **Changed:** the proxy binds without that lookup (`Server.server_bind` in `ccage_proxy.py`).
+- **Not checked:** whether the question is gone. macOS asks once per program, and this Python has its
+  answer. A Python that was not asked yet (`python3.13`, `python3.12` are installed) would show it.
+- `try3-localnet.py` runs every network step of the proxy alone, then the old lookup, then a real local
+  network connection to the router. Run from Claude Code, all steps passed and the router connected, so
+  that session is not under the denial of the user's terminal. To be run in the user's terminal.
+
+**Errors of the proxy are told now.** Before, a failure in the proxy was swallowed or counted as "refused".
+- A failed connect to the API, an answer that broke off, and any unexpected exception in a request are
+  counted with the class, the errno and the text, and printed at exit on their own line:
+  `the proxy passed N requests to the Claude API and failed: no answer from api.anthropic.com, OSError: [Errno 65] No route to host (1)`.
+  The refused requests keep their own line, with `refused` in place of `failed`.
+- The container gets the same text in the 502 answer, so Claude Code shows it during the run.
+- A proxy that cannot start stops ccage with `the proxy did not start, ...`.
+- A connection the container closed itself (a cancelled request) is counted and not printed.
+- Tested: a case in `try1-proxy.py` with an upstream where nothing listens gives
+  `ConnectionRefusedError: [Errno 61] Connection refused` in the answer and in the count.
+  Not tested: the line at the exit of a real run.
+
+## Known gaps of the closed network
 - The body check is a list of what is refused. A new server tool of the API that connects out would pass.
 - `web_search` passes: a query reaches a search engine.
 - Containers of one project can talk to each other on `docker0`: the VM does not filter bridged traffic

@@ -45,6 +45,10 @@ if r.status == 200:
           % (text.count('event:'), r.getheader('transfer-encoding'), 'message_stop' in text[-200:]))
 r, text = call('count_tokens', 200, path='/v1/messages/count_tokens', body={k: MSG[k] for k in ('model', 'messages')})
 r, text = call('an API error passes through', 400, body=dict(MSG, max_tokens='many'))
+ccage_proxy.UPSTREAM = '127.0.0.1:1'        # nothing listens there: the failed connect must be told with its errno
+r, text = call('the upstream is not there', 502)
+print('     the container reads:', json.loads(text)['error']['message'])
 print('passed on: %d, refused: %s' % (proxy.passed, proxy.notes))
+print('failed: %s' % proxy.fails)
 proxy.close()
 sys.exit(1 if wrong else 0)
