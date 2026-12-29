@@ -13,4 +13,4 @@ requires-python = ">=3.9"
 ccage = "ccage:main"
 
 [tool.setuptools]
-py-modules = ["ccage"]
+py-modules = ["ccage", "ccage_proxy"]

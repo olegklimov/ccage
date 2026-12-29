@@ -35,7 +35,9 @@ the state both sides agree on.
 **The container.** The VM mounts an overlay: the read-only project below, an upper layer on the VM disk
 at `/var/lib/ccage/<name>/upper`. The container gets the merged view at `/workspace/<project>` and the
 Mac's `.git` read-only, runs as root with one capability (`DAC_OVERRIDE`, all others dropped) and
-no-new-privileges, plus `CCAGE_DOCKER_ARGS`. Only the two credential variables are passed in. A small entry script writes
+no-new-privileges, plus `CCAGE_DOCKER_ARGS`. The credential is not passed in: the container gets a token for
+the proxy in ccage, and has no network besides it unless `--network` is given (since 2026-12-29, see
+`../20261229-no-network/completed.md`). A small entry script writes
 Claude Code settings (model, onboarding and trust accepted, the API key approved) into `/tmp`.
 
 **A batch (`pull`).** ccage lists the upper layer with `find` (type, size, ctime per entry) and takes what

@@ -12,8 +12,13 @@
   --live --review              each batch arrives after a clean review
   --name NAME                  a second container on the same project, with its own upper layer (default: main)
   --forget                     throw away the upper layer of NAME: dependencies, caches, changes that did not arrive
+  --network                    the container has the whole internet (default: the Claude API and nothing else)
 
 At exit ccage lists the files that arrived, created and deleted ones included, the way git pull does.
+
+Without --network the container has no DNS and reaches one port: a proxy in ccage on the Mac, which forwards
+to api.anthropic.com. The API key or token stays on the Mac in both modes, the container gets a token for the proxy.
+Installs (pip, npm) belong into the Dockerfile, or into a run with --network.
 
 The VM mounts the project read-only. The container works on an overlay whose upper layer is on the VM disk.
 ccage pulls changed files over ssh, checks the bytes on the Mac, and only then writes them into the project.
@@ -23,13 +28,15 @@ Environment: CCAGE_VM_ARGS (default "--cpu 4 --memory 12 --disk 100"), CCAGE_DOC
 import fcntl, functools, hashlib, io, json, os, re, secrets, shlex, shutil, signal, subprocess, sys, tarfile
 import tempfile, threading, time, types, urllib.request
 
+import ccage_proxy
+
 HOME = os.path.expanduser('~/Library/ccage')
 MAX_PATH, MAX_FILE, MAX_FILES, MAX_TOTAL, PULL_TIMEOUT = 1024, 20 << 20, 5000, 200 << 20, 120
 ASK_ABOVE, NO_REVIEW_ABOVE = 50_000, 200_000
 MODEL = 'claude-sonnet-5-6'
 IMAGES = {'.jpg': b'\xff\xd8\xff', '.jpeg': b'\xff\xd8\xff', '.png': b'\x89PNG\r\n\x1a\n', '.webp': b'RIFF'}
 S = types.SimpleNamespace(
-    live=False, review=False, accept=False, cname='main',
+    live=False, review=False, accept=False, network=False, cname='main',
     snap={},        # path -> (mtime, size) of the Mac's file when both sides last agreed on it
     tracked=[],     # what git tracked at start, the files --live copies into the container
     seen={},        # upper layer entry -> (type, size, ctime) that was already handled
@@ -101,6 +108,25 @@ cd "$1/upper" || exit 1
 while IFS= read -r -d '' p; do rm -f "./$p"; rmdir -p "$(dirname "./$p")" 2>/dev/null; done
 true'''
 VM_FORGET = '! mountpoint -q "$1/merged" || umount "$1/merged"; rm -rf "$1"'
+VM_HOST = 'getent hosts host.lima.internal | cut -d" " -f1'
+# The closed network: what a container on docker0 sends is rejected, except TCP to the Mac on the given ports.
+# iptables-restore swaps the chain in one step, so a running container is never without it.
+# The jumps are put on top again when something else got above them. Then the rules are printed for the check.
+VM_NET = '''set -e
+H=$(''' + VM_HOST + ''')
+shift
+{   echo '*filter'; echo ':CCAGE - [0:0]'
+    for p; do echo "-A CCAGE -d $H/32 -p tcp -m tcp --dport $p -j RETURN"; done
+    echo '-A CCAGE -j REJECT'; echo COMMIT
+} | iptables-restore --noflush
+for r in 'iptables DOCKER-USER CCAGE' 'iptables INPUT REJECT' 'ip6tables DOCKER-USER REJECT' 'ip6tables INPUT REJECT'; do
+    set -- $r
+    case "$($1 -S $2 | sed -n 2p)" in "-A $2 -i docker0 -j $3"*) ;; *) $1 -I $2 -i docker0 -j $3 ;; esac
+done
+echo "$H"
+iptables -S DOCKER-USER | sed -n 2p; iptables -S INPUT | sed -n 2p
+ip6tables -S DOCKER-USER | sed -n 2p; ip6tables -S INPUT | sed -n 2p
+iptables -S CCAGE'''
 
 
 def vm(script, *args, data=b'', limit=1 << 20, timeout=PULL_TIMEOUT):
@@ -703,6 +729,37 @@ def lock(name):
     return f
 
 
+def net(port):
+    """Sets the rules of the closed network in the VM, for the proxy ports of every ccage that runs on this
+    project: they share the VM. port: this one's, None when it has none (any more). Returns the Mac's address
+    in the VM. A port of a ccage that is gone is dropped, it could belong to another program on the Mac by now."""
+    with open(os.path.join(S.state, 'net'), 'w') as turn:
+        fcntl.flock(turn, fcntl.LOCK_EX)
+        mine, ports = os.path.join(S.state, 'port.' + S.cname), []
+        if port:
+            with open(mine, 'w') as f:
+                f.write(str(port))
+            ports.append(port)
+        elif os.path.exists(mine):
+            os.unlink(mine)
+        for n in sorted(os.listdir(S.state)):
+            if n.startswith('port.') and n != 'port.' + S.cname:
+                gone = lock('name.' + n[5:])
+                if gone:
+                    gone.close()
+                    os.unlink(os.path.join(S.state, n))
+                else:
+                    ports.append(int(open(os.path.join(S.state, n)).read()))
+        out = vm(VM_NET, *map(str, ports)).decode(errors='replace').splitlines()
+    want = ['-A DOCKER-USER -i docker0 -j CCAGE', '-A INPUT -i docker0 -j REJECT', '-A DOCKER-USER -i docker0 -j REJECT',
+            '-A INPUT -i docker0 -j REJECT', '-N CCAGE']
+    want += ['-A CCAGE -d %s/32 -p tcp -m tcp --dport %d -j RETURN' % (out[0], p) for p in ports] + ['-A CCAGE -j REJECT']
+    if not re.fullmatch(r'\d+(\.\d+){3}', out[0]) or len(out) != len(want) + 1 \
+            or not all(o == w or (w.endswith('REJECT') and o.startswith(w + ' ')) for o, w in zip(out[1:], want)):
+        raise Refused('the VM does not have the rules of the closed network, it has: %s' % show(out))
+    return out[0]
+
+
 def start_vm():
     profile = 'ccage2-' + S.name
     S.docker = ['docker', '--context', 'colima-' + profile]
@@ -736,7 +793,8 @@ def start_vm():
 def main():
     args = sys.argv[1:]
     S.forget = False
-    flags = {'--live': ['live'], '--review': ['review'], '--review-and-accept': ['review', 'accept'], '--forget': ['forget']}
+    flags = {'--live': ['live'], '--review': ['review'], '--review-and-accept': ['review', 'accept'], '--forget': ['forget'],
+             '--network': ['network']}
     while args and (args[0] in flags or args[0] == '--name'):
         a = args.pop(0)
         if a == '--name':
@@ -822,8 +880,31 @@ def main():
     cmd = S.docker + ['run', '--rm', '--init', '--name', 'ccage-' + S.cname, '--user', '0:0',
                       '--cap-drop', 'ALL', '--cap-add', 'DAC_OVERRIDE', '--security-opt', 'no-new-privileges', '-w', work,
                       '-v', S.vmdir + '/merged:' + work, '-v', '%s/.git:%s/.git:ro' % (S.root, work)]
-    for c in creds:
-        cmd += ['-e', c]
+    # The credential stays here. The container gets the token of the proxy under the credential's name,
+    # through the environment of docker, so that it is in no command line.
+    env, door = dict(os.environ), None
+    if creds:
+        real = os.environ[creds[0]]
+        door = ccage_proxy.Proxy({'x-api-key': real} if creds[0] == 'ANTHROPIC_API_KEY' else {'authorization': 'Bearer ' + real})
+        env[creds[0]] = door.token
+        cmd += ['-e', creds[0], '-e', 'ANTHROPIC_BASE_URL']
+    try:
+        if S.network:
+            mac = vm(VM_HOST).decode(errors='replace').strip()
+            if not re.fullmatch(r'\d+(\.\d+){3}', mac):
+                raise Refused('the VM does not know the address of the Mac')
+            if subprocess.run(S.docker + ['network', 'inspect', 'ccage-open'], capture_output=True).returncode \
+                    and subprocess.run(S.docker + ['network', 'create', 'ccage-open'], capture_output=True).returncode:
+                raise Refused('docker network create ccage-open failed')
+            cmd += ['--network', 'ccage-open']
+            say('--network: the container has the whole internet')
+        else:
+            mac = net(door and door.port)
+            cmd += ['-e', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1']
+    except Refused as e:
+        die('no network setup: %s' % e)
+    if door:
+        env['ANTHROPIC_BASE_URL'] = 'http://%s:%d' % (mac, door.port)
     cmd += shlex.split(os.environ.get('CCAGE_DOCKER_ARGS', ''))
     cmd += ['-it' if sys.stdin.isatty() else '-i', '--entrypoint', '/bin/sh', image, '-c', ENTER, 'ccage-enter']
     cmd += args if args[:1] == ['bash'] else ['claude', '--dangerously-skip-permissions'] + args
@@ -837,7 +918,7 @@ def main():
     try:
         if S.live:
             thread.start()
-        rc = subprocess.call(cmd)
+        rc = subprocess.call(cmd, env=env)
         sys.stderr.write('\r\n')      # a line between the container's last output and ccage's
         S.done.set()
         if wanted_live:
@@ -856,6 +937,16 @@ def main():
             vm(VM_CLEAN, data=b''.join(p.encode() + b'\0' for p in sorted(done)))
         except Refused as e:
             say('the upper layer was not cleaned: %s' % e)
+        try:
+            if not S.network:
+                net(None)       # this port is closed again in the VM
+        except Refused as e:
+            say('the rules of the closed network were not updated: %s' % e)
+        if door:
+            door.close()
+            if door.notes:      # the words are the container's
+                say('the proxy passed %s to the Claude API and refused: %s' % (count(door.passed, 'request'), ', '.join(
+                    '%s (%d)' % (show(k), n) for k, n in sorted(door.notes.items())[:10])))
     return rc
 
 
