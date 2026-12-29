@@ -805,10 +805,6 @@ def main():
     if args[:1] in (['help'], ['-h'], ['--help']):
         print(__doc__.strip())
         return 0
-    if args[:1] == ['--review']:
-        die('--review is gone: the review is on by default, --no-review takes it away')
-    if args[:1] in (['--review-and-accept'], ['--accept-on-positive-review']):
-        die('%s is now --accept' % args[0])
     S.root = os.getcwd()
     S.name = os.path.basename(S.root).lower()
     try:
