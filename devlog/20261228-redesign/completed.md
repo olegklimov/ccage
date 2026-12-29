@@ -61,12 +61,14 @@ or 755 (images always 644), deletions with unlink. Each arrival is counted and l
   failed call, or a stopped answer flags all of them. No review above 200k of diff;
 - a question comes when something is flagged, the diff is above 50k, `--live` was switched off, or plain
   `--review` reviewed text (not with `--review-and-accept`): accept all, delete flagged, quarantine
-  flagged, quarantine everything. Without a terminal: quarantine everything;
+  flagged, quarantine everything. With nothing flagged the question is accept or reject; reject means
+  nothing arrives and the container's versions are deleted. Without a terminal: quarantine everything;
 - the quarantine is `~/Library/ccage/quarantine.noindex/<project>/<time>-<name>/` with `old/`, `new/`,
   `text.diff`, a `MANIFEST`, and a printed prompt for an independent agent;
 - files changed on both sides: the Mac keeps its own, and ccage offers to put the container's versions on
   a branch `ccage/<name>` on top of the base commit;
-- then the git-style list of what arrived, the count, and the count of never-taken paths;
+- then the list of what arrived (a row per file, as `git pull` has), the count, and the count of
+  never-taken paths;
 - last, the upper layer entries that were handled are removed in the VM and the overlay unmounted. What
   did not arrive, and everything git ignores (dependencies, caches), stays for the next run.
 
@@ -172,3 +174,21 @@ and hostile-named files. The help variants and the old flag name were run by han
 
 **Not tested:** a run with a real VM and container. The path from a deletion in the container to
 `arrive()` (the whiteout in the upper layer, `pull()`) was read, not run.
+
+## 2026-12-29: a blank line, a shorter list, accept or reject
+
+All in `ccage.py`, after the first run with Claude Code in the container.
+
+- A blank line is printed when the container exits, before ccage's own lines.
+- The list keeps the row per file. The `N files changed, ...` line and the `create mode`, `delete mode`
+  and `mode change` lines are gone, so the sample in the section above is out of date in that. A new
+  executable bit is no longer shown anywhere.
+- With nothing flagged the question is `nothing flagged: [a]ccept, [r]eject?`. Reject: nothing arrives,
+  the container's versions are removed from the upper layer, the last line says `N rejected and deleted`.
+  With flags the four choices are as before.
+- When the question comes only because plain `--review` reviewed text, the line before it says
+  `use --review-and-accept to skip this question in the future`.
+- `review_examples.py` follows the new signatures of `choose()` and `ask()`.
+
+**Tested:** `try2-diffstat.py` for the list, `ask()` with scripted answers. **Not tested:** a run with a
+real VM and container, so neither the blank line nor reject in `finish()` was seen working.

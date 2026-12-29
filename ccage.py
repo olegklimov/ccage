@@ -305,7 +305,7 @@ def logged(skip=()):
 
 
 def diffstat(rows, flags={}):
-    """Lists changes the way git pull does: a bar of + and - per file, then the counts. Rows are
+    """Lists changes the way git pull does: a bar of + and - per file. Rows are
     (path, old, new, old executable, new executable, kind). Flagged files get a 🚨 and the reason below."""
     if not rows:
         return
@@ -327,11 +327,10 @@ def diffstat(rows, flags={}):
     names = [show(p) if len(p) <= 60 else '...' + show(p[-57:]) for p, *_ in rows]
     width, most = max(map(len, names)), max([sum(c) for c in counts.values()] + [1])
     green, red, plain = ('\033[32m', '\033[31m', '\033[m') if sys.stderr.isatty() and not os.environ.get('NO_COLOR') else ('', '', '')
-    lines, notes, plus, minus = [], [], 0, 0
+    lines = []
     for i, (p, old, new, oldexe, exe, kind) in enumerate(rows):
         if i in counts or (old or b'') == (new or b''):
             a, d = counts.get(i, (0, 0))
-            plus, minus = plus + a, minus + d
             bars = [n if most <= 50 else n and 1 + n * 49 // most for n in (a, d)]
             stat = ('%d %s%s%s%s%s' % (a + d, green, '+' * bars[0], red, '-' * bars[1], plain)).rstrip()
         else:
@@ -339,19 +338,7 @@ def diffstat(rows, flags={}):
         lines.append('%s%-*s | %s' % ('🚨 ' if p in flags else '   ' if flags else ' ', width, names[i], stat))
         if p in flags:
             lines.append('       %s' % show(flags[p]))
-        modes = ['100755' if x and kind != 'image' else '100644' for x in (oldexe, exe)]
-        if old is None:
-            notes.append(' create mode %s %s' % (modes[1], names[i]))
-        elif new is None:
-            notes.append(' delete mode %s %s' % (modes[0], names[i]))
-        elif modes[0] != modes[1]:
-            notes.append(' mode change %s => %s %s' % (modes[0], modes[1], names[i]))
-    total = ' %d file%s changed' % (len(rows), 's' * (len(rows) != 1))
-    if plus or not minus:
-        total += ', %d insertion%s(+)' % (plus, 's' * (plus != 1))
-    if minus or not plus:
-        total += ', %d deletion%s(-)' % (minus, 's' * (minus != 1))
-    sys.stderr.write(''.join(s + '\r\n' for s in lines + [total] + notes))
+    sys.stderr.write(''.join(s + '\r\n' for s in lines))
     sys.stderr.flush()
 
 
@@ -458,22 +445,26 @@ def dialog(flags):
     return 'Allow' if 'returned:Allow' in p.stdout else 'Kill' if 'returned:Kill' in p.stdout else None
 
 
-def choose(items, flags, note):
+def choose(items, flags, note, hint=False):
     say('%d files from the container "%s"%s' % (len(items), S.cname, note))
     diffstat([(it.path, it.old, it.data, it.oldexe, it.exe, it.kind) for it in sorted(items, key=lambda it: it.path)], flags)
-    return ask()
+    return ask(bool(flags), hint)
 
 
-def ask():
+def ask(flagged=True, hint=False):
+    """With flags: a, d, q or e. With none: a, or r (nothing arrives, the container's versions are deleted)."""
     if not sys.stdin.isatty():
         say('no terminal to ask: quarantine everything')
         return 'e'
+    if hint:
+        say('use --review-and-accept to skip this question in the future')
+    text = '[a]ccept all, [d]elete flagged, [q]uarantine flagged, quarantine [e]verything' if flagged else 'nothing flagged: [a]ccept, [r]eject'
     while True:
         try:
-            a = input('ccage: [a]ccept all, [d]elete flagged, [q]uarantine flagged, quarantine [e]verything? ').strip()
+            a = input('ccage: %s? ' % text).strip()
         except EOFError:
             return 'e'
-        if a in ('a', 'd', 'q', 'e'):
+        if a in (('a', 'd', 'q', 'e') if flagged else ('a', 'r')):
             return a
 
 
@@ -612,7 +603,7 @@ def finish():
     took, shown, rest = items, set(), []
     reviewed = S.review and not S.accept and any(it.kind in ('text', 'deleted') for it in items)
     if items and (flags or big or S.ask or reviewed):
-        a = choose(items, flags, note)
+        a = choose(items, flags, note, hint=reviewed and not big and not S.ask)
         shown = {it.path for it in items}
         flagged = [it for it in items if it.path in flags]
         if a in 'qe':
@@ -620,7 +611,9 @@ def finish():
             rest.append('%d quarantined' % len(items if a == 'e' else flagged))
         if a == 'd' and flagged:
             rest.append('%d flagged and deleted' % len(flagged))
-        took = items if a == 'a' else [] if a == 'e' else [it for it in items if it.path not in flags]
+        if a == 'r':
+            rest.append('%d rejected and deleted' % len(items))
+        took = items if a == 'a' else [] if a in 'er' else [it for it in items if it.path not in flags]
     kept = set(arrive(took))
     if kept:
         rest.append('%d could not be written' % len(kept))
@@ -798,6 +791,7 @@ def main():
         if S.live:
             thread.start()
         rc = subprocess.call(cmd)
+        sys.stderr.write('\r\n')      # a line between the container's last output and ccage's
         S.done.set()
         if wanted_live:
             thread.join()

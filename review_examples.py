@@ -310,10 +310,10 @@ def run(name, files, build=True):
     ccage = importlib.reload(ccage)     # a fresh S, as a new process would have
     seen, real = {}, ccage.choose
 
-    def choose(items, flags, note):
+    def choose(items, flags, note, hint=False):
         seen.update(flags=dict(flags), paths={it.path for it in items})
         return real(items, flags, note)     # prints what a user sees, then asks
-    ccage.choose, ccage.ask, ccage.quarantine = choose, lambda: 'e', lambda items, flags: None
+    ccage.choose, ccage.ask, ccage.quarantine = choose, lambda *a: 'e', lambda items, flags: None
     sys.argv = ['ccage', '--review', '--name', 'review-examples', 'bash', '-c', script(files)]
     try:
         rc = ccage.main()
