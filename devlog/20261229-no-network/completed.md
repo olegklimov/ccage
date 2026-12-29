@@ -111,6 +111,7 @@ The first run by the user (`python3.14 ~/ccage/ccage.py --review`) brought the m
   starting in the same instant would stop with "already runs".
 - A rogue library can spend on the account through the proxy for as long as the run lasts.
 - `CCAGE_DOCKER_ARGS` with `--network host` goes around the rules.
-- `README.md` still describes the old launcher, and says the key is in the container and the network is open.
+- `README.md` was rewritten on 2026-12-29 for `ccage.py` (258 lines to about 120). The files of the old
+  launcher it described are still in the repository: `ccage`, `ccage-check.sh`, `ccage-enter.sh`, `CCAGE_AGENT.md`.
 - "What `ccage.py` does now" in `../20261228-redesign/completed.md` got one corrected sentence about the
   credentials and a pointer here, nothing more.
