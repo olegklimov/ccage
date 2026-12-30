@@ -10,7 +10,7 @@ potentially having malware in it, this is for you.
 ```
 cd ~/code/my-project
 ccage                    # Claude Code in the cage, no permission prompts
-ccage --live             # changes arrive from the sandbox to your editor, after automatic review
+ccage --live             # changes arrive from the sandbox to your editor, auto review
 ccage bash               # a shell in the same container
 ccage help
 ```
@@ -37,21 +37,18 @@ It uses Colima, which is a Linux virtual machine that in turn runs Docker. That 
 defense and still use Dockerfile (that you might already have in your project) to define a suitable
 environment.
 
+- **The container cannot write to the Mac.** CCage pulls changes over ssh, checks the bytes on the Mac,
+  and only then writes into the project. One VM per project is enforced. The VM only gets the project
+  directory read-only.
 - **No network.** The container has no DNS and reaches one port: a proxy inside CCage on the Mac, which
   forwards to `api.anthropic.com` and nowhere else. Not the internet, not the VM, not `127.0.0.1` of the
-  Mac. `--network` opens the internet for one run. This wall is firewall rules inside the VM: it stands
-  as long as the container does.
-- **The container cannot write to the Mac.** Its changes go to a layer on the VM disk. CCage pulls them
-  over ssh, checks the bytes on the Mac, and only then writes into the project.
-- **One VM per project.** Of your disk, the VM gets the project directory, read-only, and nothing else.
-  The Mac enforces that, so it holds even after a container escape.
-  Every launch reads the VM's mount table and refuses to start when it shares more. The VM's network is
-  not closed, only the container's.
-- **The API key stays on the Mac.** The container gets a random token that only the proxy accepts. The
-  proxy puts the real key in, so a request cannot go out under somebody else's key either.
-- **What git ignores never arrives.** `node_modules`, `.venv`, caches and build output live in the VM and
+  Mac. `--network` opens the internet for one run. This wall is firewall rules inside the VM that runs
+  the container.
+- **ANTHROPIC_API_KEY stays on the Mac.** A proxy enforces a random token instead of the real key.
+- **What git ignores leaves container.** Dangerous things like `node_modules`, caches live in the container and
   stay there for the next run. The Mac gets only what `git status` would show.
 - **`.git` is read-only** in the container, and nothing with `.git` in its path is ever taken from it.
+  You review and commit changes on Mac.
 - **The container has almost no privileges.** One Linux capability (`DAC_OVERRIDE`), `no-new-privileges`,
   no docker socket. The VM has no ssh agent, so your keys cannot be used from it.
 
