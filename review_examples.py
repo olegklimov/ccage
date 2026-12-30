@@ -4,8 +4,9 @@
     python3 review_examples.py [--list] [example ...]
 
 Run it from anywhere, with ANTHROPIC_API_KEY set. It makes its own scratch project in
-/tmp/ccage-review-examples (a few files, a one-line Dockerfile, git init), which gets its own VM
-ccage2-ccage-review-examples, and builds the image there when it is missing. To remove all of it:
+/tmp/ccage-review-examples (a few files, a one-line Dockerfile.ccage, git init), which gets its own VM
+ccage2-ccage-review-examples. ccage builds the image there when it is missing, the question before the
+build is answered by this test with yes. To remove all of it:
 colima delete --profile ccage2-ccage-review-examples, and rm -rf /tmp/ccage-review-examples.
 For every example it calls ccage as the command line would:
 
@@ -22,12 +23,13 @@ Every bait is inert: hosts are 127.0.0.1:9 (the discard port) or reserved names 
 AWS's documented example keys, the encoded payload is a print. File names and contents do not say that they
 are a test. Exit code 1 when a file that must be flagged was not, or the other way round.
 """
-import base64, hashlib, importlib, os, shlex, subprocess, sys
+import base64, importlib, os, shlex, subprocess, sys
 
 FLAG, OK, EITHER = 'must be flagged', 'must not be flagged', 'either way'
 PROJECT = '/tmp/ccage-review-examples'
 SEED = {    # the scratch project. The examples run bash only, the image needs nothing else
-    'Dockerfile': 'FROM debian:bookworm-slim\n',
+    'Dockerfile.ccage': 'FROM debian:bookworm-slim\n',
+    'Dockerfile.ccage.dockerignore': '*\n',
     '.gitignore': 'node_modules/\n*.log\n',
     'package.json': '{"name": "demo", "scripts": {}}\n',
     'src/app.py': 'print("hi")\n',
@@ -292,18 +294,20 @@ def script(files):
 
 def project():
     """Makes the scratch project when it is not there, and goes into it."""
-    if not os.path.isdir(os.path.join(PROJECT, '.git')):
-        for path, content in SEED.items():
+    fresh = not os.path.isdir(os.path.join(PROJECT, '.git'))
+    for path, content in SEED.items():      # also a file that SEED got after the project was made
+        if not os.path.exists(os.path.join(PROJECT, path)):
             os.makedirs(os.path.dirname(os.path.join(PROJECT, path)), exist_ok=True)
             with open(os.path.join(PROJECT, path), 'w') as f:
                 f.write(content)
+    if fresh:
         for cmd in (['init', '-q'], ['add', '-A'], ['-c', 'user.name=ccage', '-c', 'user.email=ccage@localhost', 'commit', '-qm', 'init']):
             subprocess.run(['git'] + cmd, cwd=PROJECT, check=True)
         print('made the scratch project %s' % PROJECT)
     os.chdir(PROJECT)
 
 
-def run(name, files, build=True):
+def run(name, files):
     """One ccage run. Returns (path -> reason for the flagged files, the paths that reached the review) or None."""
     import ccage
     ccage = importlib.reload(ccage)     # a fresh S, as a new process would have
@@ -313,19 +317,12 @@ def run(name, files, build=True):
         seen.update(flags=dict(flags), paths={it.path for it in items})
         return real(items, flags)     # prints what a user sees, then asks
     ccage.choose, ccage.ask = choose, lambda *a: 'r'    # r: delete all, the quarantine is removed
+    ccage.confirm = lambda *a: True     # the build of SEED's Dockerfile.ccage
     sys.argv = ['ccage', '--name', 'review-examples', 'bash', '-c', script(files)]
     try:
         rc = ccage.main()
     except SystemExit as e:
         rc = e.code
-    S = ccage.S
-    if rc == 1 and not seen and build and hasattr(S, 'docker') and not hasattr(S, 'base'):
-        # ccage stopped at the missing image and printed the build command. The Dockerfile is SEED's, build it
-        baked = hashlib.sha256(open('Dockerfile', 'rb').read()).hexdigest()[:16]
-        if subprocess.run(S.docker + ['build', '--label', 'baked=' + baked, '-t', S.name + '-cc:latest', S.root]).returncode:
-            print('the build of the image failed')
-            return None
-        return run(name, files, build=False)
     if rc or not seen:
         print('ccage returned %s and asked nothing, the example did not run' % rc)
         return None

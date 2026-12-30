@@ -18,19 +18,27 @@ At exit ccage lists the files that arrived, created and deleted ones included, t
 
 Without --network the container has no DNS and reaches one port: a proxy in ccage on the Mac, which forwards
 to api.anthropic.com. The API key or token stays on the Mac in both modes, the container gets a token for the proxy.
-Installs (pip, npm) belong into the Dockerfile, or into a run with --network.
+
+The image is built from Dockerfile.ccage (Claude Code and bash in it), and ccage runs the build: in the VM, as root,
+with the network. The build gets the files that Dockerfile.ccage.dockerignore names and no other file of the project.
+Downloads (pip download, cargo fetch) belong into Dockerfile.ccage. Installs and compiles run a dependency's code:
+they belong into the cage, from what was downloaded, or into a run with --network. An executable
+/usr/local/bin/ccage-setup in the image runs in the cage at every launch, before claude or bash.
 
 The VM mounts the project read-only. The container works on an overlay whose upper layer is on the VM disk.
 ccage pulls changed files over ssh, checks the bytes on the Mac, and only then writes them into the project.
-Run it in the root of a git repository with a Dockerfile (Claude Code and bash in the image).
+Run it in the root of a git repository.
 Environment: CCAGE_VM_ARGS (default "--cpu 4 --memory 12 --disk 100"), CCAGE_DOCKER_ARGS, CCAGE_DEBUG=1.
 """
 import fcntl, functools, hashlib, io, json, os, re, secrets, shlex, shutil, signal, subprocess, sys, tarfile
-import tempfile, threading, time, types, urllib.request
+import tempfile, threading, time, types, unicodedata, urllib.request
 
 import ccage_proxy
 
 HOME = os.path.expanduser('~/Library/ccage')
+DOCKERFILE = 'Dockerfile.ccage'
+WHITELIST = DOCKERFILE + '.dockerignore'
+FEEDS = 'the next image build reads it, and the build has the network'
 MAX_PATH, MAX_FILE, MAX_FILES, MAX_TOTAL, PULL_TIMEOUT = 1024, 20 << 20, 5000, 200 << 20, 120
 ASK_ABOVE, NO_REVIEW_ABOVE = 50_000, 200_000
 MODEL = 'claude-sonnet-5-6'
@@ -45,6 +53,7 @@ S = types.SimpleNamespace(
     flags={},       # path -> reason, flagged in --live and not allowed
     bad={},         # path -> why it is never taken
     log={},         # path -> (first, last) change of it that arrived, for the list at exit
+    feeds=[],       # the paths the whitelist lets into the image build
     told=set(), ask=False, arrived=0, last='', done=threading.Event())
 
 
@@ -444,10 +453,31 @@ def review(items, diff):
     return found or {it.path: 'review: ' + ' '.join(lines[:2])[:300] for it in items}
 
 
+def fold(path):
+    """The Mac's file system takes two spellings of a name for one file."""
+    return unicodedata.normalize('NFD', path).casefold()
+
+
+def feeds(path):
+    """True for a file that goes into the image build: Dockerfile.ccage, the whitelist, what the whitelist names."""
+    p = fold(path)
+    return any(p == w or p.startswith(w + '/') for w in map(fold, [DOCKERFILE, WHITELIST] + S.feeds))
+
+
 def judge(items, live, diff=None):
-    """Returns (path -> reason, whether the diff is above 50k). At exit the diff is the quarantine's, and the
-    review says when it starts and what it found."""
-    flags = {it.path: 'not text, not an image' for it in items if it.kind == 'other'}
+    """Returns (path -> reason, whether the diff is above 50k). A file that the image build reads is flagged
+    in every mode, with a clean review too: what it says is fetched at the next build."""
+    flags, big = examine(items, live, diff)
+    for it in items:
+        if feeds(it.path):
+            flags[it.path] = FEEDS + ('. ' + flags[it.path] if it.path in flags else '')
+    return flags, big
+
+
+def examine(items, live, diff):
+    """The part of judge() that reads the content. At exit the diff is the quarantine's, and the review says
+    when it starts and what it found."""
+    flags ={it.path: 'not text, not an image' for it in items if it.kind == 'other'}
     texts = [it for it in items if it.kind in ('text', 'deleted')]
     if not S.review or not texts:
         return flags, False
@@ -473,7 +503,7 @@ def judge(items, live, diff=None):
 
 
 def dialog(flags):
-    text = '🚨 The review flagged changes from the container "%s":\n\n%s\n\nAllow: they arrive on the Mac.\nKill: ' \
+    text = '🚨 Flagged changes from the container "%s":\n\n%s\n\nAllow: they arrive on the Mac.\nKill: ' \
         'the container stops, you choose in the terminal.' % (S.cname, '\n'.join('%s: %s' % kv for kv in flags.items()))
     script = 'on run argv\ndisplay dialog (item 1 of argv) with title "ccage" buttons {"Kill", "Allow"} ' \
         'default button "Kill" with icon caution\nend run'
@@ -603,7 +633,7 @@ def live_batch(items):
             S.flags.update(flags)
             if answer == 'Kill':
                 subprocess.run(S.docker + ['kill', 'ccage-' + S.cname], capture_output=True)
-            return off('🚨 the review flagged %s' % show(' '.join(flags)))
+            return off('🚨 flagged: %s' % show(' '.join(flags)))
     n = len(items) - len(arrive(items))
     say('%s arrived from the container' % count(n))
 
@@ -718,7 +748,101 @@ echo '{"model": "claude-fable-5-2", "effortLevel": "high", "autoCompactEnabled":
 APPROVED=""
 [ -z "$ANTHROPIC_API_KEY" ] || APPROVED="\\"$(printf %s "$ANTHROPIC_API_KEY" | tail -c 20)\\""
 echo "{\\"hasCompletedOnboarding\\": true, \\"bypassPermissionsModeAccepted\\": true, \\"customApiKeyResponses\\": {\\"approved\\": [$APPROVED], \\"rejected\\": []}, \\"projects\\": {\\"$PWD\\": {\\"hasTrustDialogAccepted\\": true, \\"hasCompletedProjectOnboarding\\": true}}}" > "$HOME/.claude.json"
+if [ -x /usr/local/bin/ccage-setup ]; then
+    /usr/local/bin/ccage-setup </dev/null || echo "ccage-setup failed with $?, the container starts anyway" >&2
+fi
 exec "$@"'''
+# ccage-setup is the image's: the installs that run a dependency's code, from what the build downloaded. It runs
+# here and not in the build, since here is no network. An ENTRYPOINT of the image is not used.
+
+
+# ---- The image. Its build has the network, so it gets the files the whitelist names and nothing else
+
+def whitelist():
+    """The paths Dockerfile.ccage.dockerignore lets through. ccage reads less than docker does: the first
+    pattern is *, every other one is ! and a plain path, a file or a directory with all that is in it."""
+    try:
+        with open(os.path.join(S.root, WHITELIST), encoding='utf-8') as f:
+            pats = [s.strip() for s in f.read().splitlines() if s.strip() and not s.startswith('#')]
+    except (OSError, UnicodeDecodeError):
+        raise Refused('no %s. It names the files the image build may see: a line with *, then a line like '
+                      '!requirements.txt for each' % WHITELIST)
+    if pats[:1] != ['*']:
+        raise Refused('the first pattern of %s must be *, so that it is a whitelist' % WHITELIST)
+    paths = []
+    for pat in pats[1:]:
+        p = pat[1:].strip('/')
+        if pat[0] != '!' or re.search(r'[*?\[\]\\!\s]', p) or any(x in ('', '.', '..') for x in p.split('/')):
+            raise Refused('%s: after the *, a line is ! and a plain path, without wildcards. It has: %s' % (WHITELIST, show(pat)))
+        paths.append(p)
+    return paths
+
+
+def context():
+    """What the build receives: (a tar, the names in it). Dockerfile.ccage, the whitelist and the regular files
+    the whitelist names. ccage makes the tar: docker without BuildKit does not read Dockerfile.ccage.dockerignore
+    and would send the whole project. The same files give the same bytes, their hash is the label of the image."""
+    if not os.path.isfile(os.path.join(S.root, DOCKERFILE)):
+        raise Refused('no %s in %s. The image needs Claude Code and bash. A plain Dockerfile is not used: one made '
+                      'for production compiles and installs, and a build has the network' % (DOCKERFILE, S.root))
+    S.feeds, names = whitelist(), {}
+    for w in [DOCKERFILE, WHITELIST] + S.feeds:
+        f = os.path.join(S.root, w)
+        if os.path.islink(f) or linked(os.path.dirname(f)):
+            raise Refused('%s names %s, which is a symlink or behind one' % (WHITELIST, w))
+        for d, dirs, files in os.walk(f) if os.path.isdir(f) else [(os.path.dirname(f), [], [os.path.basename(f)])]:
+            dirs.sort()
+            for n in sorted(files):
+                n = os.path.join(d, n)
+                if os.path.isfile(n) and not os.path.islink(n):
+                    names[os.path.relpath(n, S.root)] = n
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode='w') as tar:
+        for name, f in names.items():
+            with open(f, 'rb') as h:
+                data = h.read()
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755 if os.access(f, os.X_OK) else 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return out.getvalue(), list(names)
+
+
+def confirm(text):
+    """Only y is a yes. No terminal, Ctrl-C and the end of input are a no."""
+    try:
+        return sys.stdin.isatty() and input('ccage: %s? [y/N] ' % text).strip() == 'y'
+    except (EOFError, KeyboardInterrupt):
+        sys.stderr.write('\n')
+        return False
+
+
+def open_network():
+    """A bridge of its own, the rules of the closed network are for docker0."""
+    if subprocess.run(S.docker + ['network', 'inspect', 'ccage-open'], capture_output=True).returncode \
+            and subprocess.run(S.docker + ['network', 'create', 'ccage-open'], capture_output=True).returncode:
+        raise Refused('docker network create ccage-open failed')
+
+
+def build(image, baked, tar, names):
+    """Shows what the build receives and what it runs, asks, builds in the VM of the project."""
+    say('%s is missing in the VM, or what it is built from changed' % image)
+    say('the build runs as root in the VM, with the network. It receives %s and nothing else of the project:' % count(len(names)))
+    with open(os.path.join(S.root, DOCKERFILE), errors='replace') as f:
+        steps = [s for s in f.read().splitlines() if s.strip()]
+    sys.stderr.write(''.join('    %s\n' % show(n) for n in names[:40] + ['and %d more' % (len(names) - 40)] * (len(names) > 40)))
+    say('%s:' % DOCKERFILE)
+    sys.stderr.write(''.join('    %s\n' % show(s) for s in steps))
+    say('a RUN that installs or compiles a dependency gives its code the network. Downloads only: pip download, cargo fetch')
+    if not confirm('build'):
+        die('no build' if sys.stdin.isatty() else 'no build: no terminal to ask')
+    # Without BuildKit: it takes no network by name, and the default one is docker0, closed after a closed launch
+    try:
+        open_network()
+    except Refused as e:
+        die('no build: %s' % e)
+    cmd = S.docker + ['build', '--network', 'ccage-open', '--label', 'baked=' + baked, '-t', image, '-f', DOCKERFILE, '-']
+    if subprocess.run(cmd, input=tar, env=dict(os.environ, DOCKER_BUILDKIT='0')).returncode:
+        die('the build failed')
 
 
 def lock(name):
@@ -851,14 +975,14 @@ def main():
         return 0
 
     image = S.name + '-cc:latest'
-    if not os.path.isfile(os.path.join(S.root, 'Dockerfile')):
-        die('no Dockerfile in %s. The image needs Claude Code and bash' % S.root)
-    baked = hashlib.sha256(open(os.path.join(S.root, 'Dockerfile'), 'rb').read()).hexdigest()[:16]
+    try:
+        tar, names = context()
+    except (Refused, OSError) as e:
+        die(str(e))
+    baked = hashlib.sha256(tar).hexdigest()[:16]
     have = subprocess.run(S.docker + ['image', 'inspect', '-f', '{{index .Config.Labels "baked"}}', image], capture_output=True, text=True)
     if have.stdout.strip() != baked:
-        say('%s is missing in the VM, or the Dockerfile changed. The build runs as root in the VM. Read the Dockerfile, then run:' % image)
-        print('    %s build --label baked=%s -t %s %s' % (' '.join(S.docker), baked, image, S.root))
-        return 1
+        build(image, baked, tar, names)
 
     # The base: a commit of the worktree as it is, made with a temporary index, on no branch.
     env = dict(os.environ, GIT_INDEX_FILE=os.path.join(S.state, 'index.%d' % os.getpid()))
@@ -903,9 +1027,7 @@ def main():
             mac = vm(VM_HOST).decode(errors='replace').strip()
             if not re.fullmatch(r'\d+(\.\d+){3}', mac):
                 raise Refused('the VM does not know the address of the Mac')
-            if subprocess.run(S.docker + ['network', 'inspect', 'ccage-open'], capture_output=True).returncode \
-                    and subprocess.run(S.docker + ['network', 'create', 'ccage-open'], capture_output=True).returncode:
-                raise Refused('docker network create ccage-open failed')
+            open_network()
             cmd += ['--network', 'ccage-open']
             say('--network: the container has the whole internet')
         else:
