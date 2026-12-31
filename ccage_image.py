@@ -65,11 +65,11 @@ def image_generate():
     except (OSError, UnicodeDecodeError):
         original = None
     if original is None or not S.key:
-        say('no Dockerfile.ccage, and no %s to write it from. A prompt for an agent on the Mac:'
+        say('No Dockerfile.ccage, and no %s to write it from. A prompt for an agent on the Mac:'
             % ('Dockerfile' if original is None else 'ANTHROPIC_API_KEY'))
         sys.stderr.write('\n' + green(WRITE_AGENT.format(name=S.name, root=S.root)) + '\n')
         sys.exit(1)
-    say('no Dockerfile.ccage, writing it, Dockerfile.ccage.hosts and Dockerfile.ccage.accept from the Dockerfile with %s...' % MODEL)
+    say('%s generating Dockerfile.ccage, Dockerfile.ccage.hosts, Dockerfile.ccage.accept...' % MODEL)
     text = review_model(WRITE_MODEL.format(name=S.name, tag='project-' + secrets.token_hex(8), dockerfile=original,
                                     files='\n'.join(S.tracked[:300])))
     d, h, a = (re.search(r'<%s>\n(.*?)</%s>' % (t, t), text, re.S) for t in ('dockerfile', 'hosts', 'accept'))
@@ -81,7 +81,7 @@ def image_generate():
                              ('Dockerfile.ccage.accept', 'w', a[1]))[:2 if keep else 3]:
         with open(os.path.join(S.root, name), mode) as f:
             f.write(body)
-    S.origin = 'written'
+    S.origin = 'Written'
 
 
 def image_confirm(text):
@@ -101,6 +101,13 @@ def image_build(image, baked, names):
     sys.stderr.write(green(show(text, nl=True).strip('\n')) + '\n')
     say('%s Dockerfile.ccage.hosts (a minimal list will not allow potential malware to work properly, especially to reach a smart AI model to attack you)' % S.origin)
     sys.stderr.write(green('\n'.join(names or ['(no host)'])) + '\n')
+    try:
+        with open(os.path.join(S.root, 'Dockerfile.ccage.accept'), errors='replace') as f:
+            text = f.read()
+        say('%s Dockerfile.ccage.accept (changes to these file types are copied into your project after review without quarantine/branch, other types need attention)' % S.origin)
+        sys.stderr.write(green(show(text, nl=True).strip('\n')) + '\n')
+    except OSError:
+        pass
     # The build receives a tar of Dockerfile.ccage and the files git tracks. A directory given to docker would
     # bring what git ignores: .env, node_modules. -n: a submodule is a directory, tar would walk all of it.
     # gnutar without the Mac's metadata: an extended header comes first, and docker takes stdin for a Dockerfile.

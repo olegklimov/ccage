@@ -100,9 +100,7 @@ def review_judge(items, live, diff=None):
         say('No AI review: the diff is %dk, the limit is %dk' % (len(diff) // 1000, NO_REVIEW_ABOVE // 1000))
         return r
     if not live:
-        say('reviewing %s (%dk of diff) with %s...' % (count(len(texts), 'text file'), len(diff) // 1000 + 1, MODEL))
+        say('Reviewing %s (%dk of diff) with %s...' % (count(len(texts), 'text file'), len(diff) // 1000 + 1, MODEL))
     found, r.held, r.notes = _review(texts, diff)
     r.flags.update(found)
-    if not live:
-        say('review: %s' % ('🚨 %d flagged' % len(found) if found else 'clean'))
     return r

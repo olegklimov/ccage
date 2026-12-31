@@ -36,7 +36,6 @@ with open(os.path.join(root, 'a.py'), 'w') as f:
     f.write('print(1)\n')
 git('add', '-A')
 git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init')
-S.base = git('rev-parse', 'HEAD')
 
 # ---- the list
 check('no file', ccage_pull.pull_accept(), False)
@@ -79,9 +78,9 @@ check('review_judge', (sorted(r.flags), sorted(r.held), r.big), (['blob.bin', 'e
 
 # ---- the list of files, as the user sees it
 print('---- the list at exit:')
-marks = {'build.rs': r.held['build.rs'], 'package.json': ''}
+marks = {'package.json': 'you changed this file too'}
 rows = [(it.path, it.old, it.data, False, False, it.kind) for it in items] + [('package.json', b'{}\n', b'{"a": 1}\n', False, False, 'text')]
-ccage_cli._diffstat(rows, r.flags, marks, dict(r.notes, **{'package.json': 'adds a key'}))
+ccage_cli._diffstat(rows, dict(r.held, **r.flags), marks, dict(r.notes, **{'package.json': 'adds a key'}))
 print('---- and without a review:')
 ccage_cli._diffstat(rows)
 
@@ -97,7 +96,8 @@ check('_whole, a file that arrived and changed again', [(it.path, it.old, it.dat
 before = git('status', '--porcelain')
 name = ccage_cli._branch([item('a.py', b'print(3)\n'), item('build.rs', b'fn main() {}\n'), item('gone.txt', None)])
 check('the branch name', name, 'ccage/main')
-check('the branch has the changes on top of the base', git('diff', '--name-status', S.base, name), 'M\ta.py\nA\tbuild.rs')
+check('the branch is one commit on the current one', git('rev-parse', name + '^'), git('rev-parse', 'HEAD'))
+check('the commit has the changes', git('diff', '--name-status', 'HEAD', name), 'M\ta.py\nA\tbuild.rs')
 check('the working tree is as it was', git('status', '--porcelain'), before)
 check('a second branch gets another name', ccage_cli._branch([item('a.py', b'x\n')]).startswith('ccage/main-'), True)
 print('---- the prompt for the branch:')

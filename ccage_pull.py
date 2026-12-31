@@ -12,7 +12,7 @@ from ccage_vm_ops import VM_GET, vm, vm_listing, vm_parse
 
 IMAGES = {'.jpg': b'\xff\xd8\xff', '.jpeg': b'\xff\xd8\xff', '.png': b'\x89PNG\r\n\x1a\n', '.webp': b'RIFF'}
 MAC_ONLY = ('Dockerfile.ccage', 'Dockerfile.ccage.hosts', 'Dockerfile.ccage.accept')
-ACCEPT_HEAD = '# glob syntax, everything here accepted, everything !marked like this forces quarantine'
+ACCEPT_HEAD = '# glob syntax, everything here accepted after auto review, everything !marked like this forces quarantine'
 
 
 def pull_accept():

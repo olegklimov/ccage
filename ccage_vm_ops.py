@@ -32,7 +32,6 @@ VM_CLEAN = '''! mountpoint -q "$1/merged" || umount "$1/merged"
 cd "$1/upper" || exit 1
 while IFS= read -r -d '' p; do rm -f "./$p"; rmdir -p "$(dirname "./$p")" 2>/dev/null; done
 true'''
-VM_FORGET = '! mountpoint -q "$1/merged" || umount "$1/merged"; rm -rf "$1"'
 VM_HOST = 'getent hosts host.lima.internal | cut -d" " -f1'
 # The wall, for every container on docker0, the image build included. The arguments: the ports of the Mac
 # that are open ("" or "5000,5001"), then the hosts. Two programs the Colima VM already has:
@@ -209,8 +208,6 @@ def vm_start():
     profile = S.vm = 'ccage2-' + S.name
     S.docker = ['docker', '--context', 'colima-' + profile]
     if subprocess.run(['colima', 'status', '--profile', profile], capture_output=True).returncode:
-        if S.forget:
-            die('the VM %s is not running, nothing was removed' % profile)
         say('Starting the VM %s, it mounts %s read-only' % (profile, S.root))
         args = shlex.split(os.environ.get('CCAGE_VM_ARGS', '--cpu 4 --memory 12 --disk 100'))
         if subprocess.run(['colima', 'start', '--profile', profile, '--activate=false', '--vm-type', 'vz', '--vz-rosetta',

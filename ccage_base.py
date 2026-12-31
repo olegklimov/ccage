@@ -27,9 +27,9 @@ S = types.SimpleNamespace(
     flags={},       # path -> reason, flagged in --live and not allowed
     bad={},         # path -> why it is never taken
     log={},         # path -> (first, last) change of it that arrived, for the list at exit
-    origin='existing',  # 'written' when this run wrote Dockerfile.ccage, the word before its name when shown
+    origin='Existing',  # 'Written' when this run wrote Dockerfile.ccage, the word before its name when shown
     dnslog=0,      # the size of the DNS log in the VM when this run set the wall, refused names are after it
-    told=set(), ask=False, arrived=0, last='', done=threading.Event())
+    told=set(), ask=False, prompted=False, arrived=0, last='', done=threading.Event())
 
 
 class Refused(Exception):

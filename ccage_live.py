@@ -16,7 +16,7 @@ from ccage_review import review_judge
 
 def _dialog(flags):
     """Tells about a flagged batch. True when the user wants the container killed."""
-    text = '🚨 Flagged changes from the container "%s":\n\n%s\n\nNothing of this was copied into your project, and ' \
+    text = '❌ Flagged changes from the container "%s":\n\n%s\n\nNothing of this was copied into your project, and ' \
         'nothing more will be until the container exits.\nGo on: the container keeps working.\nKill: ' \
         'the container stops now.' % (S.cname, '\n'.join('%s: %s' % kv for kv in flags.items()))
     script = 'on run argv\ndisplay dialog (item 1 of argv) with title "ccage" buttons {"Kill", "Go on"} ' \
@@ -42,7 +42,7 @@ def _batch(items):
         S.flags.update(r.flags)
         if _dialog(r.flags):
             subprocess.run(S.docker + ['kill', 'ccage-' + S.cname], capture_output=True)
-        return _off('🚨 flagged: %s' % show(' '.join(r.flags)))
+        return _off('❌ flagged: %s' % show(' '.join(r.flags)))
     for p, why in r.held.items():
         if p not in S.held:
             say('%s waits for the exit, %s' % (show(p), show(why)))

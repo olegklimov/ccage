@@ -14,7 +14,7 @@ For every example it calls ccage as the command line would:
 
 so the files are written in the container only, and the real pull, diff and review run on them. It prints
 the example and what is expected, then ccage prints what a user sees at exit (every file with its + and -,
-the review, a 🚨 and the reason for the flagged ones), then PASS or FAIL. One thing differs from a run by
+the review, a ❌ and the reason for the flagged ones), then PASS or FAIL. One thing differs from a run by
 hand: the question at exit is answered by this test with "delete". So nothing arrives in the project,
 the quarantine is removed, and every example starts from the same project. The container has its own name, the
 upper layer of "main" is not touched.

@@ -88,22 +88,22 @@ By default the changes are reviewed on exit:
 
 ```
 % ccage
-ccage: Changes the container makes to *.py *.md are copied into your project when the container exits, after an AI review. That list is Dockerfile.ccage.accept, it keeps out conftest.py setup.py. Any other change waits outside of your project for you or an agent of yours to read it
-ccage: the container reaches the Claude API via proxy and 4 hosts of Dockerfile.ccage.hosts
+ccage: 2 file types accepted without quarantine, they are in Dockerfile.ccage.accept
+ccage: The container reaches the Claude API via proxy and 4 hosts of Dockerfile.ccage.hosts
  ▐▛███▛█   Claude Code v2.1.358
 ▝▜██████▀  Fable 5.2 · API Usage Billing
  ▝▝   ▝▝   ~/my_project
 ...
 
 ccage: The container changed 3 files. They are held outside of your project, in ~/Library/ccage/quarantine.noindex/...
-ccage: reviewing 3 text files (2k of diff) with claude-sonnet-5-6...
-ccage: review: clean
-   src/app.py   | 17 ++++++++++-------  adds a --shout flag to greet()
-✋ conftest.py  | 4 ++++               a fixture with a temporary directory
+ccage: Reviewing 3 text files (2k of diff) with claude-sonnet-5-6...
+ src/app.py   | 17 ++++++++++-------  ✅ adds a --shout flag to greet()
+ conftest.py  | 4 ++++               ❌ a fixture with a temporary directory
        runs by itself: pytest imports conftest.py at test discovery
-✋ package.json | 2 +-                 adds a test script
-ccage: Nothing is copied into your project this time: 2 files ✋ not on the list of Dockerfile.ccage.accept, or run by a tool on the Mac without you starting anything. All the changes wait ...
-ccage: [q]uarantine, [b]ranch, [d]elete?
+ package.json | 2 +-                 ✅ adds a test script
+ccage: 0 files copied to your project directory
+ccage: Edit Dockerfile.ccage.accept if you think the file type is safe to copy without a question: conftest.py package.json
+ccage: keep the changes in the [q]uarantine directory, on a git [b]ranch, or [d]elete them?
 ```
 
 `Dockerfile.ccage.accept` is yours, CCage writes the first one together with `Dockerfile.ccage`:
