@@ -39,15 +39,18 @@ talk it into the same things.
 Claude Code runs in a Docker container inside a Linux VM (Colima), one VM per project. `Dockerfile.ccage`
 defines the environment, CCage writes the first one from your `Dockerfile`.
 
-- **No access to your Mac from VM.** The VM sees only the project, read-only. The container works
-  on its own copy.
-- **The container has almost no privileges.** No docker socket, no ssh agent, one Linux capability.
+- **No access to your Mac from VM.** The VM sees only the project, read-only. Also, no docker socket, no ssh agent,
+  minimum caps.
 - **Only listed hosts are reachable.** `Dockerfile.ccage.hosts` lists them, typically package indexes. A
-  firewall in the VM blocks the rest, for the image build too, so malware in a dependency cannot call home.
-- **Files arrive from container to your project via a list and a review.** `Dockerfile.ccage.accept` lists
-  the file types that arrive after a clean automated review, which blocks simple attacks. Everything else
-  waits for a reader. Changes in `.git` and in what git ignores (`node_modules`, caches) never arrive.
+  firewall in the VM blocks the rest, for the docker build too, so malware in a dependency cannot call home.
+- **Files arrive from container to your project only after a review.** `Dockerfile.ccage.accept` lists
+  the file types that arrive after a clean auto review, which blocks simple attacks.
+  Other file types go to quarantine.
+  Changes in `.git` and in what git ignores (`node_modules`, caches) are never accepted.
 - **Your API key stays on the Mac.** The container gets a throwaway token.
+- **CCage needs [Restricted Mode](https://code.visualstudio.com/docs/editing/workspaces/workspace-trust) in VS Code** for the project folder.
+  An editor might project files by itself: tasks, build scripts, linter configs, test discovery.
+  For other editors, talk to your favorite model about what your editor will automatically run.
 
 
 ## Better than plain Docker
@@ -78,12 +81,6 @@ is not built to hold anything in:
 
 ## Usage
 
-**CCage needs [Restricted Mode](https://code.visualstudio.com/docs/editing/workspaces/workspace-trust) in
-VS Code** for the project folder. An editor runs project files by itself: tasks, build scripts, linter
-configs, test discovery. It also runs the project's libraries that way, outside the cage. For any other
-editor, talk to your favorite agent about what your editor will automatically run. The Mac edits, the cage
-runs: tests and dev servers go into `ccage bash`.
-
 By default the changes are reviewed on exit:
 
 ```
@@ -98,9 +95,9 @@ ccage: The container reaches the Claude API via proxy and 4 hosts of Dockerfile.
 ccage: The container changed 3 files, held outside of your project in ~/Library/ccage/quarantine.noindex/...
 ccage: Reviewing 3 text files (2k of diff) with claude-sonnet-5-6...
  src/app.py   | 17 ++++++++++-------  ✅ adds a --shout flag to greet()
- conftest.py  | 4 ++++               ❌ a fixture with a temporary directory
+ conftest.py  | 4 ++++                ❌ a fixture with a temporary directory
        runs by itself: pytest imports conftest.py at test discovery
- package.json | 2 +-                 ✅ adds a test script
+ package.json | 2 +-                  ✅ adds a test script
 ccage: 0 files copied to your project directory
 ccage: Edit Dockerfile.ccage.accept if you think the file type is safe to copy to project dir after auto review without quarantine: conftest.py package.json
 ccage: Keep the changes in the [q]uarantine directory, on a git [b]ranch, or [d]elete them?
