@@ -1,10 +1,38 @@
 # Report for streamlining-plan.md
 
-State: the four experiments ran, 2026-12-31. `ccage.py` and the README are not touched. Everything ran in
-the scratch VM `ccage2-ccage-dockerfile-examples`.
+State: the four experiments ran and the plan is implemented in `ccage.py` and the README, 2026-12-31.
+Everything ran in the scratch VM `ccage2-ccage-dockerfile-examples`. The user has not confirmed the corrected
+plan, and nothing is committed.
 
 Verdict: the plan works as written. The wall is 35 lines of shell around two programs the Colima VM already
 has. Both generated Dockerfiles built behind it, one of them after a one-line fix by hand.
+
+
+## What is in `ccage.py` now
+
+- `VM_WALL` and `wall(port)` replace `VM_NET` and `net()`: `wall.sh` plus the ports of the Claude API proxy.
+  The rules are swapped at every call. dnsmasq restarts and the address set is emptied only when the hosts
+  changed (its config file is compared), so a second cage or an exit does not cut a running download.
+  The rules are not read back as `net()` did: the script runs under `set -e`.
+- `hosts()` reads `Dockerfile.ccage.hosts`, a missing file is an empty list. `generate()` is the model call
+  of `try4.py`, with "add no build step the original does not have" and the input marked as data.
+  Without a key or a `Dockerfile` it prints `WRITE_AGENT`, a prompt for an agent on the Mac, and exits.
+- `context()` is the tar of the tracked files. The image is rebuilt when `Dockerfile.ccage` changes, not
+  when a tracked file does: a new dependency is installed in the cage and stays in the upper layer.
+- `pull()` never takes the two files, in any spelling of the name, they are counted under "never taken".
+- `refused()` prints the refused names at exit and after a failed build.
+- Gone: the whitelist, `feeds()` and the flagging of what the build reads, `ccage-setup`, `open_network()`,
+  `dockerfile_examples.py`, `ccage-trust-me/`. `--network` affects the cage only, the build is always
+  behind the wall.
+- `ccage.py` went from 53k to 57k, `WRITE` is 3k of that. The two removed things were 10k.
+
+`mac-test-cage.py` runs the real build and cage. `wall`: pip in the build and in the cage reach the index,
+`example.com` and `1.1.1.1` fail, `.env` is not in the build context, the proxy port answers, edits of the
+two files in the cage do not arrive. `generate`: one model call, the image built at the first attempt.
+Both pass.
+
+Not tested: two cages at once, a hosts change while a cage runs, a VM that had the old `CCAGE` chain,
+`--live`, `review_examples.py` after the change, the `WRITE_AGENT` prompt.
 
 
 ## The wall (`wall.sh`, try1)
@@ -77,13 +105,9 @@ files. 3 to 5k output tokens. Results: `try4-*.Dockerfile.ccage`, `try4-*.hosts`
 6. The wall replaces the chain `CCAGE` of iptables. `wall.sh` deletes its two jumps.
 
 
-## Not done
+## Not done in the experiments
 
-- The port of the Claude API proxy on the Mac is not in `wall.sh`: one more rule, as `VM_NET` has it now.
-- Reading the rules back, as `net()` does. Two cages starting at once. A VM restart.
-- Setting the wall again while a container runs: the table is swapped in one step, DNS is away for 0.3 s.
-- A retry of the model call with the build error. Would have fixed `plain`.
-- A project without a `Dockerfile`, a launch without an API key.
+- A retry of the model call with the build error. Would have fixed `plain`. The plan decided against it.
 
 
 ## Left on this Mac

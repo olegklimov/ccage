@@ -1,7 +1,7 @@
 # CCage: a sandbox for Claude Code on macOS
 
 Run Claude Code with `--dangerously-skip-permissions` in a container that cannot write to your Mac and
-cannot reach the internet. It works on a copy-on-write view of your project inside a Colima VM. When it
+reaches only the hosts you list. It works on a copy-on-write view of your project inside a Colima VM. When it
 exits, you see what it changed and decide what arrives in the project.
 
 If you worry about an AI agent doing weird stuff, or about one of the hundreds of libraries in your project
@@ -39,13 +39,14 @@ defense and still use a Dockerfile to define a suitable environment.
 - **The container cannot write to the Mac.** CCage pulls changes over ssh, checks the bytes on the Mac,
   and only then writes into the project. One VM per project is enforced. The VM only gets the project
   directory read-only.
-- **No network.** The container has no DNS and reaches one port: a proxy inside CCage on the Mac, which
-  forwards to `api.anthropic.com` and nowhere else. Not the internet, not the VM, not `127.0.0.1` of the
-  Mac. `--network` opens the internet for one run. This wall is firewall rules inside the VM that runs
-  the container.
-- **Dependencies run in the cage first.** The image build downloads them and runs none. Their install
-  scripts and build scripts run in the cage, without the network.
-- **ANTHROPIC_API_KEY stays on the Mac.** A proxy enforces a random token instead of the real key.
+- **A whitelist of hosts.** The container reaches the hosts in `Dockerfile.ccage.hosts`, typically the
+  package indexes, and the Claude API. Not the rest of the internet, not the VM, not `127.0.0.1` of the
+  Mac. This wall is a DNS server and a firewall inside the VM, so every program is behind it without
+  proxy settings. `--network` opens the internet for one run.
+- **The image build is behind the same wall.** A dependency that turns out to be malware runs its install
+  script there or in the cage, and in both places it cannot call home.
+- **ANTHROPIC_API_KEY stays on the Mac.** The Claude API is reached through a proxy inside CCage on the
+  Mac, which takes a random token instead of the real key.
 - **What git ignores leaves container.** Dangerous things like `node_modules`, caches live in the container and
   stay there for the next run. The Mac gets only what `git status` would show.
 - **`.git` is read-only** in the container, and nothing with `.git` in its path is ever taken from it.
@@ -66,7 +67,7 @@ A container alone solves less than it seems:
   `.git/hooks` and `node_modules` included, and nobody looks before the Mac runs it. In CCage the changes
   wait on the VM disk, and you see them before they arrive.
 - A container has the internet, and the agent needs the API key inside it, so both the code and the key
-  can leave. In CCage the container reaches one proxy on the Mac, and the key stays there.
+  can leave. In CCage the container reaches the hosts you listed, and the key stays on the Mac.
 
 
 ## Better than a VS Code dev container
@@ -78,7 +79,7 @@ is not built to hold anything in:
   on the VM disk until you answer.
 - VS Code forwards your ssh agent and git credentials into the container, so code there can push as you.
   In CCage neither is in the container or in the VM.
-- The container has the internet. In CCage it reaches one proxy.
+- The container has the internet. In CCage it reaches the hosts you listed.
 - The editor on the Mac trusts its server in the container. Microsoft's own docs warn that a compromised
   remote can run code on the local machine through that connection. CCage has no such channel: files
   come out over ssh and are checked on the Mac.
@@ -150,22 +151,20 @@ Python 3.9 or newer, standard library only.
 ## Your project
 
 1. It is a git repository, and you run `ccage` in its root.
-2. A `Dockerfile.ccage` in the root, with Claude Code and bash in the image. The project's own `Dockerfile`
-   is left alone. The smallest one:
+2. Two files in the root configure the cage. You write neither by hand: at the first launch one model
+   call writes both from the project's own `Dockerfile`, which is left alone.
 
-   ```dockerfile
-   FROM node:22
-   RUN npm install -g @anthropic-ai/claude-code
+   ```
+   Dockerfile.ccage          the image: your toolchain and dependencies, plus Claude Code and bash
+   Dockerfile.ccage.hosts    the hosts the build and the container may reach, one per line
    ```
 
-   Next to it `Dockerfile.ccage.dockerignore`, the list of files the build may see. The smallest one is
-   a single line with `*`: no file of the project.
-
-   The first launch starts the VM, shows the files the build receives and the Dockerfile, asks, and
-   runs the build. The same happens after one of these files changed.
-3. `Dockerfile.ccage` downloads dependencies and runs none of them. The build has the network, so a
-   `pip install` or `cargo build` there gives every dependency the network. The install happens in
-   the cage, from what was downloaded, into `.venv` in the project. See "Dependencies" below.
+   `Dockerfile.ccage` is an ordinary Dockerfile, `COPY` and `pip install` included. The build receives the
+   files git tracks. CCage shows both files, asks, and builds. It builds again when `Dockerfile.ccage`
+   changes. Without an API key or without a `Dockerfile`, CCage prints a prompt for an agent on the Mac
+   that writes the two files.
+3. You edit these two files on the Mac. A change to them made in the container never arrives. At exit
+   CCage prints the names the wall refused, the ones you want go into `Dockerfile.ccage.hosts`.
 4. A credential in the environment: `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` for a subscription
    (`claude setup-token` prints one). The review needs the API key: with the token alone there is no
    model call, you choose at exit, and `--live` wants `--no-review` said.
@@ -176,12 +175,12 @@ Python 3.9 or newer, standard library only.
 Claude Code is not intentionally destructive, but it might be randomly destructive from time to time.
 
 SI malware is malware driven by a superintelligent agent, built for hacking and spreading. It needs its
-model, and the cage has no network to reach it: a model dangerous enough does not run on a local CPU. The
+model, and the wall does not let it through: a model dangerous enough does not run on a local CPU. The
 one model it can reach is Claude, through the proxy, on your account. The cage does not stop what the
 malware's model prepared at home: an exploit for the VM's kernel, or a change written to pass the review.
 
-The table holds for a `Dockerfile.ccage` that runs no dependency code. One `pip install` or `cargo build`
-in it gives that dependency the network.
+The table holds for a hosts list of package indexes. A listed host that takes uploads from anybody
+(GitHub, S3, a paste site) is a way out for your code and a way in for instructions.
 
 | How you run CCage | Random destruction | Generic supply chain malware            | Generic SI malware                     | Malware with knowledge of you      |
 |-------------------|--------------------|-----------------------------------------|----------------------------------------|------------------------------------|
@@ -207,11 +206,13 @@ Read the diff, or quarantine and let an independent agent read it.
 
 Also:
 
-- The image build runs as root in the VM, with the network. The base image, system packages and Claude
-  Code are installed there and are trusted. It receives the files `Dockerfile.ccage.dockerignore` lists.
-- CCage cannot tell a download from an install in `Dockerfile.ccage`. It shows the file before the
-  build, and you read it.
-- A changed lockfile is a request to the network at the next build. CCage flags it at exit, in every mode.
+- A line of `Dockerfile.ccage.hosts` covers its subdomains: `github.io` is every site there. Read the
+  generated list before the build. It is written from a `Dockerfile` that an earlier cage could have changed.
+- A site on the same CDN address as a listed host is reachable, by address with its own name in the request.
+- The base image is pulled by the docker daemon, outside the wall, and is trusted.
+- A build step runs as root in the VM with more privileges than the cage, so an escape is easier there.
+- The refused list at exit has names only. A connect to a bare address is refused silently.
+- A host reachable only by its address cannot be listed. `--network` is there for one run.
 - The proxy refuses API requests that make Anthropic's servers connect out: `mcp_servers`, images and
   documents given by URL or file id, and every tool type that is not on its short list (`web_fetch` is not).
   Content block types are not on a list, a new one that fetches would pass. Web search passes: a query

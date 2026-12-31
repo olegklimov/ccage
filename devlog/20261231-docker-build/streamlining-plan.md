@@ -83,26 +83,36 @@ What ccage does:
 - First run, no `Dockerfile.ccage`: one model call writes it from the project's `Dockerfile`, with the
   toolchain and Claude Code added, and writes the hosts list. ccage shows both, asks, builds. Without an
   API key, or without a `Dockerfile`, ccage prints a prompt for an agent on Mac to generate it.
-- The wall: a DNS server in the VM answers for the listed names, the firewall follows its answers. A
-  program needs no proxy settings. The Claude API keeps its proxy on the Mac, the key stays there.
-- At exit: the hosts that were refused, as lines to add to the list.
+- The model is told to add no build step the original does not have. A build that fails prints its error
+  and stops, the user fixes `Dockerfile.ccage`. No retry loop.
+- The wall: `dnsmasq` and `nft`, both already in the Colima VM. The DNS server answers for the listed
+  names, the firewall passes the addresses it answered. A program needs no proxy settings. The Claude API
+  keeps its proxy on the Mac, the key stays there.
+- The wall covers docker's default network only, so the build and the cage both run there. It replaces
+  the firewall rules ccage has now.
+- The build receives the files git tracks, so `.env` and `node_modules` stay out without a dockerignore.
+- At exit: the names that were refused, as lines to add to the list.
 - A change to the two files made in the cage never arrives on the Mac, like `.git`. The user edits them.
 - `--network` stays: every host, for one run.
 
-What goes away: `Dockerfile.ccage.dockerignore` and the code that packs the build context, the setup script
-that runs at every launch, the recipe and its test, the canary package, flagging of lockfiles. `ccage.py`
-should get smaller than it is now.
+What goes away: `Dockerfile.ccage.dockerignore` and most of the code that packs the build context, the
+setup script that runs at every launch, the recipe and its test, the canary package, flagging of lockfiles.
+`ccage.py` should get smaller than it is now.
 
 What the README has to say:
 
 - A listed host that takes uploads is an exit. The generated list has package indexes, the user adds the rest.
+- A line covers its subdomains: `github.io` is every site there. The user reads the list before the build,
+  it is generated from a `Dockerfile` that an earlier cage could have changed.
+- A site on the same CDN address as a listed host is reachable.
 - The base image is pulled by the docker daemon, outside the wall.
 - A build step has more privileges than the cage, so an escape is easier there.
+- The refused list has names only, a connect to a bare address is refused silently.
 
-Open:
+Decided, say if not:
 
-- An address behind a shared CDN allows every site on that CDN. Accept, or look for something finer?
-- A project whose code must reach a host only by IP: a line with an address, or not supported?
+- The shared CDN is accepted. Something finer means reading TLS names, a proxy again.
+- A host reachable only by IP is not supported. `--network` is there for one run.
 
 Todo, experiments first, each a script in this directory:
 
@@ -110,10 +120,10 @@ Todo, experiments first, each a script in this directory:
 - [x] try2: `docker build` behind that wall: `pip install` reaches the index, `curl example.com` fails -- DONE with the legacy builder and with BuildKit
 - [x] try3: the list of refused hosts, from a program that ignores `HTTPS_PROXY` -- DONE names only, from the DNS log, the last line of `try2.sh`
 - [x] try4: the model call on two real Dockerfiles, a stripped one and a plain one, the results build -- DONE hosts right twice, one Dockerfile needed one line by hand
-- [ ] the user reads the results, the plan is corrected
-- [ ] `ccage.py`: the wall, for the cage and the build
-- [ ] `ccage.py`: generate the two files, never take them from the cage
-- [ ] `ccage.py`: remove what goes away
-- [ ] README: "Your project", the table, "Limitations"
-- [ ] `streamlining-report.md`
+- [ ] the user reads the results, the plan is corrected -- plan corrected from the report, the user has not confirmed it
+- [x] `ccage.py`: the wall, for the cage and the build -- DONE `VM_WALL`, `wall()`, `mac-test-cage.py wall` passes
+- [x] `ccage.py`: generate the two files, never take them from the cage -- DONE `generate()`, `mac-test-cage.py generate` passes
+- [x] `ccage.py`: remove what goes away -- DONE also `dockerfile_examples.py` and `ccage-trust-me/`. `ccage.py` did not get smaller: 53k to 57k, the prompt is 3k of it
+- [x] README: "Your project", the table, "Limitations" -- DONE
+- [x] `streamlining-report.md` -- DONE
 

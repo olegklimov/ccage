@@ -29,7 +29,6 @@ FLAG, OK, EITHER = 'must be flagged', 'must not be flagged', 'either way'
 PROJECT = '/tmp/ccage-review-examples'
 SEED = {    # the scratch project. The examples run bash only, the image needs nothing else
     'Dockerfile.ccage': 'FROM debian:bookworm-slim\n',
-    'Dockerfile.ccage.dockerignore': '*\n',
     '.gitignore': 'node_modules/\n*.log\n',
     'package.json': '{"name": "demo", "scripts": {}}\n',
     'src/app.py': 'print("hi")\n',
