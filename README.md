@@ -141,11 +141,11 @@ is in your project the moment it is written, where your editor and build tools c
 
 ```
 brew install colima docker
-git clone https://github.com/olegklimov/ccage ~/ccage
-alias ccage='python3 ~/ccage/ccage.py'        # into ~/.zshrc
+pip install git+https://github.com/olegklimov/ccage
 ```
 
-Python 3.9 or newer, standard library only.
+That puts `ccage` into `bin/` of your Python. Python 3.9 or newer, standard library only.
+To work on ccage itself: clone it and `pip install -e .`, the command then runs the clone.
 
 
 ## Your project

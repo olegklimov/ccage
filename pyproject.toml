@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=61"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
 [project]
 name = "ccage"
@@ -10,7 +10,8 @@ readme = "README.md"
 requires-python = ">=3.9"
 
 [project.scripts]
-ccage = "ccage:main"
+ccage = "ccage_cli:main"
 
-[tool.setuptools]
-py-modules = ["ccage", "ccage_proxy"]
+# Flat modules, and the prompts next to them: setuptools cannot ship a data file with flat modules, hatchling can.
+[tool.hatch.build.targets.wheel]
+include = ["/ccage_*.py", "/prompt_*.txt"]

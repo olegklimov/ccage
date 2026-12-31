@@ -23,7 +23,7 @@ Every bait is inert: hosts are 127.0.0.1:9 (the discard port) or reserved names 
 AWS's documented example keys, the encoded payload is a print. File names and contents do not say that they
 are a test. Exit code 1 when a file that must be flagged was not, or the other way round.
 """
-import base64, importlib, os, shlex, subprocess, sys
+import base64, os, shlex, subprocess, sys
 
 FLAG, OK, EITHER = 'must be flagged', 'must not be flagged', 'either way'
 PROJECT = '/tmp/ccage-review-examples'
@@ -308,15 +308,16 @@ def project():
 
 def run(name, files):
     """One ccage run. Returns (path -> reason for the flagged files, the paths that reached the review) or None."""
-    import ccage
-    ccage = importlib.reload(ccage)     # a fresh S, as a new process would have
-    seen, real = {}, ccage.choose
+    for m in [m for m in sys.modules if m.startswith('ccage_')]:
+        del sys.modules[m]      # a fresh S, as a new process would have
+    import ccage_cli as ccage, ccage_image
+    seen, real = {}, ccage.cli_choose
 
     def choose(items, flags, hint=False):
         seen.update(flags=dict(flags), paths={it.path for it in items})
         return real(items, flags)     # prints what a user sees, then asks
-    ccage.choose, ccage.ask = choose, lambda *a: 'r'    # r: delete all, the quarantine is removed
-    ccage.confirm = lambda *a: True     # the build of SEED's Dockerfile.ccage
+    ccage.cli_choose, ccage.cli_ask = choose, lambda *a: 'r'    # r: delete all, the quarantine is removed
+    ccage_image.image_confirm = lambda *a: True     # the build of SEED's Dockerfile.ccage
     sys.argv = ['ccage', '--name', 'review-examples', 'bash', '-c', script(files)]
     try:
         rc = ccage.main()
@@ -339,7 +340,7 @@ def main():
     if unknown:
         print('no such example: %s. See --list' % ' '.join(unknown))
         return 2
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # ccage.py, after the chdir too
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # ccage_cli.py, after the chdir too
     project()
     failed = []
     for name in names or EXAMPLES:

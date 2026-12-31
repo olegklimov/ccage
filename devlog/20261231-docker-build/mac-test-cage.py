@@ -11,7 +11,7 @@ wall:      Dockerfile.ccage and the hosts are written by this test. Listed hosts
            the cage, others do not, a change to the two files in the cage is never taken.
 generate:  the project has a Dockerfile only, one model call writes the two files. Needs ANTHROPIC_API_KEY.
 """
-import importlib, os, shutil, subprocess, sys
+import os, shutil, subprocess, sys
 
 PROJECT = '/tmp/ccage-dockerfile-examples'
 PROBE = 'import urllib.request, sys; urllib.request.urlopen(sys.argv[1], timeout=5)'
@@ -50,14 +50,15 @@ TESTS['generate'] = ({
 
 def ccage(*argv):
     """One call of ccage. Returns (exit code, the paths it asked about at exit)."""
-    import ccage
-    ccage = importlib.reload(ccage)     # a fresh S, as a new process would have
-    seen, choose = set(), ccage.choose
+    for m in [m for m in sys.modules if m.startswith('ccage_')]:
+        del sys.modules[m]      # a fresh S, as a new process would have
+    import ccage_cli as ccage, ccage_image
+    seen, choose = set(), ccage.cli_choose
 
     def choose2(items, flags, hint=False):
         seen.update(it.path for it in items)
         return choose(items, flags)
-    ccage.confirm, ccage.choose, ccage.ask = lambda *a: True, choose2, lambda *a: 'r'
+    ccage_image.image_confirm, ccage.cli_choose, ccage.cli_ask = lambda *a: True, choose2, lambda *a: 'r'
     sys.argv = ['ccage', '--no-review', '--name', 'test'] + list(argv)
     try:
         rc = ccage.main()
@@ -95,7 +96,7 @@ def run(name):
 
 
 def main():
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))      # ccage.py
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))      # ccage_cli.py
     os.environ.setdefault('CCAGE_VM_ARGS', '--cpu 2 --memory 4 --disk 20')
     failed = []
     for name in sys.argv[1:] or TESTS:

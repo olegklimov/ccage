@@ -1,0 +1,16 @@
+Two files configure ccage, a sandbox that runs the coding agent Claude Code in a container to work on a project.
+
+1. Dockerfile.ccage, the image of that container.
+- A development image: the last stage has the whole toolchain of the project (compilers, package managers, test runners), not a stripped runtime. For a multi-stage production Dockerfile that means building on the build stage.
+- The project's dependencies are installed the way the project's own Dockerfile does it, so that work starts without a download. Add no build step of the project that the original does not have.
+- It has bash, git, and Claude Code as `claude` on the PATH: `npm install -g @anthropic-ai/claude-code`, which needs Node.js 20 or newer.
+- At run time the project directory is mounted over /workspace/{name}, the working directory. Sources that a COPY put into the image are not what the agent edits. Keep what a build step produced (a cargo target directory, a virtualenv) outside /workspace/{name}, and say where with ENV when the tool needs to know.
+- The container runs as root with a single capability, DAC_OVERRIDE, and HOME=/tmp. ENTRYPOINT and CMD are not used. No USER.
+- The build context is the files git tracks. COPY only what a step needs, and every file that step reads.
+- Keep the original's base image and versions where you can. Comments: short, only where the file differs from the original in a way a reader would not guess.
+
+2. Dockerfile.ccage.hosts, the hosts the build and the container may reach. Everything else is refused, by DNS and a firewall.
+- One host name per line, no scheme, no path, no wildcard. A name covers its subdomains.
+- Every host a RUN step of Dockerfile.ccage downloads from, redirects and CDNs included, and the package indexes of the project's languages, for adding a dependency later.
+- Not the registry of the base image, that pull is outside the wall. Not api.anthropic.com.
+- No host that takes uploads from anybody (github.com, S3) unless a step cannot work without it.
