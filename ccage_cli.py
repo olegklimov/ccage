@@ -11,7 +11,7 @@
   --live                       each batch arrives after a clean review, Mac edits of tracked files go in
   --live --no-review           text and images arrive as they happen, unread
   --name NAME                  a second container on the same project, with its own upper layer (default: main)
-  --forget                     throw away the upper layer of NAME: dependencies, caches, changes that did not arrive
+  --forget                     delete what the container NAME left in the VM: dependencies, caches, changes you did not take
   --network                    the container has the whole internet (default: the hosts of Dockerfile.ccage.hosts)
 
 At exit ccage lists the files that arrived, created and deleted ones included, the way git pull does.
@@ -166,7 +166,7 @@ Apply medium effort to each file, if it takes too long (could be a giant .zip) t
 
 def _branch(mine):
     """The Mac changed these files too. Returns True when the container's versions went onto a branch."""
-    say('%s changed on both sides, the Mac keeps its own: %s' % (count(len(mine)), show(' '.join(it.path for it in mine))))
+    say('You and the container both changed %s, your project keeps your version: %s' % (count(len(mine)), show(' '.join(it.path for it in mine))))
     name = 'ccage/' + S.cname
     if git('rev-parse', '-q', '--verify', 'refs/heads/' + name, ok=(0, 1)):
         name += time.strftime('-%H%M%S')
@@ -174,7 +174,7 @@ def _branch(mine):
         if not sys.stdin.isatty() or input('ccage: put the container\'s versions on branch %s? [y/N] ' % name).strip() != 'y':
             raise EOFError
     except (EOFError, KeyboardInterrupt):
-        say('they stay in the upper layer of "%s", the next exit asks again' % S.cname)
+        say('The container\'s versions wait in the VM, the next exit of "%s" asks again' % S.cname)
         return False
     env = dict(os.environ, GIT_INDEX_FILE=os.path.join(S.state, 'index.%d' % os.getpid()))
     try:
@@ -208,7 +208,7 @@ def _finish():
         # answer says what leaves the quarantine for the project
         q = os.path.join(HOME, 'quarantine.noindex', S.name, time.strftime('%Y%m%d-%H%M%S-') + S.cname)
         diff = _hold(q, items)
-        say('%s from the container, received into the quarantine %s' % (count(len(items)), q))
+        say('The container changed %s. They are in the quarantine %s, outside of your project, until you decide:' % (count(len(items)), q))
         _diffstat([(it.path, it.old, it.data, it.oldexe, it.exe, it.kind) for it in sorted(items, key=lambda it: it.path)])
         a, flags = 'a', {}
         try:
@@ -242,15 +242,15 @@ def _finish():
         rest.append('%d could not be written' % len(kept))
     if mine:
         on_branch = _branch(mine)
-        rest.append('%d changed on both sides and %s' % (len(mine), 'went to a branch' if on_branch else 'wait in the upper layer'))
+        rest.append('%d changed on both sides and %s' % (len(mine), 'went to a branch' if on_branch else 'wait in the VM'))
         if not on_branch:
             kept.update(it.path for it in mine)
     if earlier:
         rest.append('%d earlier' % earlier)
     _diffstat(_logged(skip={it.path for it in items}))    # what --live brought, the rest is listed above
-    say('%s arrived from the container%s' % (count(S.arrived - earlier), ''.join(', ' + r for r in rest)))
+    say('%s copied from the container into your project%s' % (count(S.arrived - earlier), ''.join(', ' + r for r in rest)))
     if S.bad:
-        say('never taken: %d paths, %s' % (len(S.bad), ', '.join(sorted(set(S.bad.values())))))
+        say('Not copied, ccage never takes these from the container: %d paths, %s' % (len(S.bad), ', '.join(sorted(set(S.bad.values())))))
     return {p for p in done if not any(k == p or k.startswith(p + '/') for k in kept)}
 
 
@@ -328,7 +328,7 @@ def main():
     vm_start()
     if S.forget:
         vm(VM_FORGET)
-        say('the upper layer of "%s" is gone' % S.cname)
+        say('Deleted the changes of the container "%s" that waited in the VM' % S.cname)
         return 0
 
     image = S.name + '-cc:latest'
@@ -379,9 +379,10 @@ def main():
         env[creds[0]] = door.token
         cmd += ['-e', creds[0], '-e', 'ANTHROPIC_BASE_URL']
     if S.live and not S.review:
-        say('--live --no-review: what the container writes arrives in the project unread')
+        say('--live --no-review: what the container writes is copied into your project unread')
     elif not S.review:
-        say('no review by a model (%s), you choose at exit' % ('--no-review' if S.noreview else 'no ANTHROPIC_API_KEY'))
+        say('No AI review of what the container changes (%s), at exit you choose what goes into your project'
+            % ('--no-review' if S.noreview else 'no ANTHROPIC_API_KEY'))
     try:
         if S.network:
             mac = vm(VM_HOST).decode(errors='replace').strip()
@@ -421,29 +422,29 @@ def main():
             thread.join()
         done = _finish()
     except (Refused, KeyboardInterrupt, SystemExit) as e:
-        say('no import: %s. What the container changed stays in the upper layer of "%s", the next exit imports it'
+        say('Nothing copied from the container: %s. Its changes wait in the VM, the next exit of "%s" copies them'
             % (e if isinstance(e, Refused) else 'interrupted', S.cname))
         if S.log:       # what --live brought before this
             _diffstat(_logged())
-            say('%s arrived from the container' % count(S.arrived))
+            say('%s copied from the container into your project' % count(S.arrived))
     finally:
         S.done.set()
         subprocess.run(S.docker + ['rm', '-f', 'ccage-' + S.cname], capture_output=True)
         try:
             vm(VM_CLEAN, data=b''.join(p.encode() + b'\0' for p in sorted(done)))
         except Refused as e:
-            say('the upper layer was not cleaned: %s' % e)
+            say('Could not delete the handled changes in the VM, the next exit shows them again: %s' % e)
         try:
             if not S.network:
                 vm_refused()
                 vm_wall(None)      # this port is closed again in the VM
         except Refused as e:
-            say('the wall was not updated: %s' % e)
+            say('Could not reset the network restrictions in the VM: %s' % e)
         if door:
             door.close()
             for word, notes in (('refused', door.notes), ('failed', door.fails)):      # the words can be the container's
                 if notes:
-                    say('the proxy passed %s to the Claude API and %s: %s' % (count(door.passed, 'request'), word, ', '.join(
+                    say('The proxy that keeps your API key on the Mac passed %s to the Claude API and %s: %s' % (count(door.passed, 'request'), word, ', '.join(
                         '%s (%d)' % (show(k), n) for k, n in sorted(notes.items())[:10])))
     return rc
 

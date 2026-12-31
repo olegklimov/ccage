@@ -39,7 +39,7 @@ def _batch(items):
                 subprocess.run(S.docker + ['kill', 'ccage-' + S.cname], capture_output=True)
             return _off('🚨 flagged: %s' % show(' '.join(flags)))
     n = len(items) - len(pull_arrive(items))
-    say('%s arrived from the container' % count(n))
+    say('%s copied from the container into your project' % count(n))
 
 
 def _sync_in():
@@ -70,7 +70,7 @@ def live_loop():
                 for it in mine:
                     if it.path not in S.told:
                         S.told.add(it.path)
-                        say('%s changed on both sides, the Mac keeps its own until the exit' % show(it.path))
+                        say('You and the container both changed %s, your project keeps your version until the exit' % show(it.path))
                 if items:
                     _batch(items)
             if S.live:
@@ -78,6 +78,6 @@ def live_loop():
         except Refused as e:
             if str(e) != S.last:
                 S.last = str(e)
-                say('a batch from the container is refused: %s. The next one carries its files again' % e)
+                say('Changes from the container were not copied this time: %s. The next try carries them again' % e)
         except Exception as e:
             _off('%s: %s' % (type(e).__name__, e))

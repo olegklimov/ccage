@@ -183,7 +183,7 @@ def vm_wall(port):
                     ports.append(int(open(os.path.join(S.state, n)).read()))
         out = vm(VM_WALL, ','.join(map(str, ports)), *S.hosts).decode(errors='replace').split()
     if len(out) != 2 or not re.fullmatch(r'\d+(\.\d+){3}', out[0]) or not out[1].isdigit():
-        raise Refused('the VM did not set the wall, it said: %s' % show(out))
+        raise Refused('the VM did not set up the network restrictions, it said: %s' % show(out))
     S.dnslog = int(out[1])
     return out[0]
 

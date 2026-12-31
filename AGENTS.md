@@ -48,6 +48,18 @@ At the bottom of the plan there should be markdown todo checkboxes, after task c
 - More relaxed running things in containers.
 
 
+## Messages to the User
+
+Exercise more theory of mind. This project's user (reader) runs ccage for the first time and has not read the source.
+Write full plain sentences for that person, don't get hunged up on stupid details, be honest, state what is happening.
+
+- No internal vocabulary, even from README, use words the user already has: the container, his project, the VM, a host, the name of a file.
+- Say what a thing is for and what it protects from, start zero reader knowledge, summarize what's happening.
+- Hint what the user can do about it: "you can add legit hosts to the file".
+- Be honest, say what ccage does, the exact command printed might be helpful before you run that same command.
+- A quoted file, command or prompt is printed whole, without indent, in green. A list of what went wrong is in red.
+
+
 ## Naming things
 
-Short local names within a function. Names visible from outside are globally searchable: a proper name or a common prefix (`etlAdd`, `etlStatus`), not `get`.
+Short local names within a function. Names visible from outside are globally searchable: a proper name or a common prefix (`etl_add`, `etl_status`), not `add`.

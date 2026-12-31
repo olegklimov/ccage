@@ -80,7 +80,7 @@ def review_judge(items, live, diff=None):
     if live and (flags or big):     # this batch waits for the exit, the review runs there
         return flags, big
     if len(diff) > NO_REVIEW_ABOVE:
-        say('no review: %dk of diff is above %dk' % (len(diff) // 1000, NO_REVIEW_ABOVE // 1000))
+        say('No AI review: the diff is %dk, the limit is %dk' % (len(diff) // 1000, NO_REVIEW_ABOVE // 1000))
         return flags, big
     if not live:
         say('reviewing %s (%dk of diff) with %s...' % (count(len(texts), 'text file'), len(diff) // 1000 + 1, MODEL))

@@ -96,7 +96,7 @@ By default the changes are reviewed on exit:
  ▝▝   ▝▝   ~/my_project
 ...
 
-ccage: 1 file from the container, received into the quarantine ~/Library/ccage/quarantine.noindex/...
+ccage: The container changed 1 file. They are in the quarantine ~/Library/ccage/quarantine.noindex/..., outside of your project, until you decide:
  horrible_script.sh | 17 ++++++++++-------
 ccage: reviewing 1 text file (2k of diff) with claude-sonnet-5-6...
 ccage: review: clean
@@ -164,7 +164,7 @@ To work on ccage itself: clone it and `pip install -e .`, the command then runs 
    changes. Without an API key or without a `Dockerfile`, CCage prints a prompt for an agent on the Mac
    that writes the two files.
 3. You edit these two files on the Mac. A change to them made in the container never arrives. At exit
-   CCage prints the names the wall refused, the ones you want go into `Dockerfile.ccage.hosts`.
+   CCage prints the hosts the container tried to reach and could not, the ones you trust go into `Dockerfile.ccage.hosts`.
 4. A credential in the environment: `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` for a subscription
    (`claude setup-token` prints one). The review needs the API key: with the token alone there is no
    model call, you choose at exit, and `--live` wants `--no-review` said.
