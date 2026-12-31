@@ -1,15 +1,47 @@
 """One batch of changes: what is taken from the upper layer of the container, and how it is written into the project.
 
 pull_batch() lists the upper layer, refuses the paths that are never taken, and fetches the rest. An item of
-a batch has path, data (None for a deletion), exe, the Mac's old and oldexe, and kind: text, image, other or deleted.
+a batch has path, data (None for a deletion), exe, the Mac's old and oldexe, kind: text, image, other or deleted,
+and auto: whether Dockerfile.ccage.accept lets it into the project without a question.
 pull_arrive() is the only place that writes into the project.
 """
-import functools, os, re, tempfile, types, unicodedata
+import fnmatch, functools, os, re, tempfile, types, unicodedata
 
 from ccage_base import MAX_FILE, MAX_FILES, MAX_PATH, MAX_TOTAL, Refused, S, git, say, show, stamp
 from ccage_vm_ops import VM_GET, vm, vm_listing, vm_parse
 
 IMAGES = {'.jpg': b'\xff\xd8\xff', '.jpeg': b'\xff\xd8\xff', '.png': b'\x89PNG\r\n\x1a\n', '.webp': b'RIFF'}
+MAC_ONLY = ('Dockerfile.ccage', 'Dockerfile.ccage.hosts', 'Dockerfile.ccage.accept')
+ACCEPT_HEAD = '# glob syntax, everything here accepted, everything !marked like this forces quarantine'
+
+
+def pull_accept():
+    """Reads Dockerfile.ccage.accept into S.accept. Returns False when the project has no such file."""
+    try:
+        with open(os.path.join(S.root, 'Dockerfile.ccage.accept'), encoding='utf-8') as f:
+            pats = [s.strip() for s in f.read().splitlines() if s.strip() and not s.startswith('#')]
+    except FileNotFoundError:
+        return False
+    except (OSError, UnicodeDecodeError) as e:
+        raise Refused('Dockerfile.ccage.accept: %s' % e)
+    bad = [s for s in pats if '/' in s or not s.lstrip('! ')]
+    if bad or len(pats) > 200:
+        raise Refused('Dockerfile.ccage.accept: a line is a pattern for a file name like *.py or !setup.py, without a /, 200 at most. It has: %s'
+                      % show(' '.join(bad[:5])))
+    S.accept = ([s for s in pats if s[0] != '!'], [s[1:].strip() for s in pats if s[0] == '!'])
+    return True
+
+
+def pull_listed(path, kind):
+    """Whether Dockerfile.ccage.accept lets a change of this file into the project without a question. A ! line
+    wins over the others. Images are on the list by themselves. Never on it: a name that starts with a dot
+    anywhere in the path (editor and tool configuration), and the instructions for agents."""
+    parts = path.split('/')
+    name = _fold(parts[-1])
+    hit = lambda pats: any(fnmatch.fnmatchcase(name, _fold(x)) for x in pats)
+    if any(x.startswith('.') for x in parts) or name in ('claude.md', 'agents.md') or hit(S.accept[1]):
+        return False
+    return kind == 'image' or hit(S.accept[0])
 
 
 def _dotgit(part):
@@ -61,8 +93,8 @@ def pull_batch():
             continue
         if len(raw) > MAX_PATH or any(_dotgit(x) or x in ('', '.', '..') for x in p.split('/')):
             bad[p] = 'a .git in the path, or a path too long'
-        elif _fold(p) in (_fold('Dockerfile.ccage'), _fold('Dockerfile.ccage.hosts')):
-            bad[p] = 'Dockerfile.ccage and Dockerfile.ccage.hosts are edited on the Mac only'
+        elif _fold(p) in map(_fold, MAC_ONLY):
+            bad[p] = 'Dockerfile.ccage, its .hosts and its .accept are edited on the Mac only'
         elif pull_linked(os.path.dirname(os.path.join(S.root, p))):
             bad[p] = 'a symlink of the Mac on the way'
         else:
@@ -100,6 +132,7 @@ def pull_batch():
                     it.old = f.read()
                 it.oldexe = os.access(dst, os.X_OK)
             it.kind = _kind_of(p, it.data)
+            it.auto = pull_listed(p, it.kind)
             if it.data is not None and it.data == it.old and (it.exe == it.oldexe or it.kind == 'image'):
                 continue
             (mine if stamp(p) != S.snap.get(p) else items).append(it)

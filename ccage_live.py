@@ -1,8 +1,10 @@
 """--live: a thread next to the running container. Every second it takes a batch from the container the way
-the exit does, lets it arrive after a clean review, and copies the Mac's edits of tracked files into the container.
+the exit does, lets the files of Dockerfile.ccage.accept arrive after a clean review, and copies the Mac's edits
+of tracked files into the container. A file that is not on that list, or that a tool on the Mac runs by itself,
+waits for the exit.
 
-A flagged batch opens a dialog on the Mac. Anything that is not a clean arrival turns --live off: the container
-goes on, and its changes wait for the question at exit.
+A flagged batch opens a dialog on the Mac and turns --live off: the container goes on, and its changes wait
+for the question at exit.
 """
 import io, os, subprocess, tarfile, time
 
@@ -13,12 +15,14 @@ from ccage_review import review_judge
 
 
 def _dialog(flags):
-    text = '🚨 Flagged changes from the container "%s":\n\n%s\n\nAllow: they arrive on the Mac.\nKill: ' \
-        'the container stops, you choose in the terminal.' % (S.cname, '\n'.join('%s: %s' % kv for kv in flags.items()))
-    script = 'on run argv\ndisplay dialog (item 1 of argv) with title "ccage" buttons {"Kill", "Allow"} ' \
+    """Tells about a flagged batch. True when the user wants the container killed."""
+    text = '🚨 Flagged changes from the container "%s":\n\n%s\n\nNothing of this was copied into your project, and ' \
+        'nothing more will be until the container exits.\nGo on: the container keeps working.\nKill: ' \
+        'the container stops now.' % (S.cname, '\n'.join('%s: %s' % kv for kv in flags.items()))
+    script = 'on run argv\ndisplay dialog (item 1 of argv) with title "ccage" buttons {"Kill", "Go on"} ' \
         'default button "Kill" with icon caution\nend run'
     p = subprocess.run(['osascript', '-e', script, show(text, nl=True)[:1500]], capture_output=True, text=True)
-    return 'Allow' if 'returned:Allow' in p.stdout else 'Kill' if 'returned:Kill' in p.stdout else None
+    return 'returned:Kill' in p.stdout
 
 
 def _off(why):
@@ -27,19 +31,26 @@ def _off(why):
 
 
 def _batch(items):
-    flags, big = review_judge(items, live=True)
-    other = [it.path for it in items if it.kind == 'other']
-    if other or big:
-        return _off('🚨 %s is not text, not an image' % show(other[0]) if other else 'a diff above %dk' % (ASK_ABOVE // 1000))
-    if flags:
-        answer = _dialog(flags)
-        if answer != 'Allow':
-            S.flags.update(flags)
-            if answer == 'Kill':
-                subprocess.run(S.docker + ['kill', 'ccage-' + S.cname], capture_output=True)
-            return _off('🚨 flagged: %s' % show(' '.join(flags)))
-    n = len(items) - len(pull_arrive(items))
-    say('%s copied from the container into your project' % count(n))
+    """The files of Dockerfile.ccage.accept arrive after the review. The rest of the batch waits for the exit."""
+    go = [it for it in items if it.auto and it.kind != 'other']
+    if not go:
+        return
+    r = review_judge(go, live=True)
+    if r.big:
+        return _off('a diff above %dk' % (ASK_ABOVE // 1000))
+    if r.flags:
+        S.flags.update(r.flags)
+        if _dialog(r.flags):
+            subprocess.run(S.docker + ['kill', 'ccage-' + S.cname], capture_output=True)
+        return _off('🚨 flagged: %s' % show(' '.join(r.flags)))
+    for p, why in r.held.items():
+        if p not in S.held:
+            say('%s waits for the exit, %s' % (show(p), show(why)))
+    S.held.update(r.held)
+    go = [it for it in go if it.path not in r.held]
+    n = len(go) - len(pull_arrive(go))
+    if n:
+        say('%s copied from the container into your project' % count(n))
 
 
 def _sync_in():

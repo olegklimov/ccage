@@ -12,7 +12,7 @@ brew install colima docker
 pip install git+https://github.com/olegklimov/ccage
 cd ~/code/my-project
 ccage                    # Claude Code in the cage, no permission prompts
-ccage --live             # changes arrive from the sandbox to your editor, auto review
+ccage --live             # listed file types arrive from the sandbox to your editor, auto review
 ccage bash               # a shell in the same container
 ccage help
 ```
@@ -43,8 +43,9 @@ defines the environment.
 - **The container has almost no privileges.** No docker socket, no ssh agent, one Linux capability.
 - **Only listed hosts are reachable.** `Dockerfile.ccage.hosts` lists them, typically package indexes. A
   firewall in the VM blocks the rest, for the image build too, so malware in a dependency cannot call home.
-- **Files arrive from container to your project via review** An automated review blocks simple attacks,
-  and completely ignores changes in `.git`, `node_modules`, caches, etc.
+- **Files arrive from container to your project via a list and a review.** `Dockerfile.ccage.accept` lists
+  the file types that arrive by themselves, an automated review blocks simple attacks, and everything else
+  waits for a reader. Changes in `.git`, `node_modules`, caches, etc. are completely ignored.
 - **Your API key stays on the Mac.** The container gets a throwaway token.
 
 
@@ -77,33 +78,58 @@ is not built to hold anything in:
 
 ## Usage
 
+**CCage needs [Restricted Mode](https://code.visualstudio.com/docs/editing/workspaces/workspace-trust) in
+VS Code** for the project folder. An editor runs project files by itself: tasks, build scripts, linter
+configs, test discovery. It also runs the project's libraries that way, outside the cage. For any other
+editor, talk to your favorite agent about what your editor will automatically run. The Mac edits, the cage
+runs: tests and dev servers go into `ccage bash`.
+
 By default the changes are reviewed on exit:
 
 ```
 % ccage
+ccage: Changes the container makes to *.py *.md are copied into your project when the container exits, after an AI review. That list is Dockerfile.ccage.accept, it keeps out conftest.py setup.py. Any other change waits outside of your project for you or an agent of yours to read it
 ccage: the container reaches the Claude API via proxy and 4 hosts of Dockerfile.ccage.hosts
  ▐▛███▛█   Claude Code v2.1.358
 ▝▜██████▀  Fable 5.2 · API Usage Billing
  ▝▝   ▝▝   ~/my_project
 ...
 
-ccage: The container changed 1 file. They are in the quarantine ~/Library/ccage/quarantine.noindex/..., outside of your project, until you decide:
- horrible_script.sh | 17 ++++++++++-------
-ccage: reviewing 1 text file (2k of diff) with claude-sonnet-5-6...
+ccage: The container changed 3 files. They are held outside of your project, in ~/Library/ccage/quarantine.noindex/...
+ccage: reviewing 3 text files (2k of diff) with claude-sonnet-5-6...
 ccage: review: clean
-ccage: nothing flagged: [a]ccept, [d]elete, [q]uarantine?
+   src/app.py   | 17 ++++++++++-------  adds a --shout flag to greet()
+✋ conftest.py  | 4 ++++               a fixture with a temporary directory
+       runs by itself: pytest imports conftest.py at test discovery
+✋ package.json | 2 +-                 adds a test script
+ccage: Nothing is copied into your project this time: 2 files ✋ not on the list of Dockerfile.ccage.accept, or run by a tool on the Mac without you starting anything. All the changes wait ...
+ccage: [q]uarantine, [b]ranch, [d]elete?
 ```
 
-- Text and images can arrive. Everything else (binaries, archives) is flagged and you are asked.
-- Never taken: symlinks, special files, files above 20M, names that are not UTF-8.
-- One model call reads the diff and searches for anything that looks like an attack: commands that download and run code,
-  hooks, editor tasks, secrets being read, text that talks to the reviewer, then you choose what to do.
-- Quarantined files stay outside the project. CCage prints a prompt to paste into an independent agent on
-  the Mac, which reviews them.
-- `--accept` removes question on exit.
-- `--live` accepts changes as they happen, after review on the fly. You can change files in your editor, they
-  get transported to the container. Once anything suspicous found, live turns off and a question will appear
-  on container exit.
+`Dockerfile.ccage.accept` is yours, CCage writes the first one together with `Dockerfile.ccage`:
+
+```
+# glob syntax, everything here accepted, everything !marked like this forces quarantine
+*.py
+*.md
+!conftest.py
+!setup.py
+```
+
+- A pattern is for the file name, at any depth. Images arrive too. Never: names that start with a dot,
+  `CLAUDE.md`, `AGENTS.md`, binaries, archives.
+- Never taken at all: symlinks, special files, files above 20M, names that are not UTF-8.
+- One model call reads the diff. It flags what looks like an attack: commands that download and run code,
+  hooks, editor tasks, secrets being read, text that talks to the reviewer. It also names the files a tool
+  runs by itself, like `build.rs`, and writes a line about every change.
+- When every changed file is on the list and the review has nothing to say, the changes arrive without a
+  question. Otherwise none of them does, and you choose where they wait for a reader:
+  - the quarantine, a directory outside the project,
+  - a branch `ccage/main` in your repository: one commit, your working tree is not touched, `git show` reads it.
+- Both come with a prompt to paste into an independent agent on the Mac, which reviews them.
+- `--live` copies listed files as they are written, after a review on the fly. Anything else waits for the
+  exit. You can change files in your editor, they get transported to the container. Once anything suspicious
+  is found, live turns off and the question appears on container exit.
 
 
 ## How strong it actually is?
@@ -119,11 +145,13 @@ or a change written to pass the review.
 
 | How you run CCage   | Random destruction | Generic supply chain malware            | Generic SI malware                     | Malware with knowledge of you      |
 |---------------------|--------------------|-----------------------------------------|----------------------------------------|------------------------------------|
-| default             | ✅                  | ✅ the review catches it, you look       | ✅ cannot reach its model, only Claude  | ❌ only you can stop it             |
-| `--accept`          | ✅                  | ⚠️ the review catches only the obvious  | ⚠️ the same                            | ❌❌ can be tuned to pass the review |
-| `--live`            | ✅                  | ⚠️ the review catches only the obvious  | ⚠️ the same                            | ❌❌                                 |
-| `--no-review`       | ✅                  | ❌❌ no check, files can run on arrival   | ❌❌                                     | ❌❌                                 |
+| default             | ✅                  | ✅ listed files are reviewed, the rest waits for a reader | ✅ cannot reach its model, only Claude  | ❌ can be tuned to pass the review |
+| `--live`            | ✅                  | ⚠️ the same, and a watcher on the Mac runs it at once | ⚠️ the same                            | ❌❌                                 |
+| `--no-review`       | ✅                  | ❌❌ listed files arrive unread          | ❌❌                                     | ❌❌                                 |
 | programming on host | ❌                  | ❌❌                                      | ❌❌                                     | ❌❌                                 |
+
+The first row is true for a Mac that does not run the project: Restricted Mode in the editor, tests in the
+cage. A file on the list is code, and it arrives on the word of one model call.
 
 Malware that breaks out of the container gets the network of the VM. That is hard: it needs a flaw in the
 VM's kernel, so keep Colima current. With the network the project can leave, and the malware reaches its
@@ -137,7 +165,8 @@ for an SI agent. But it has network, so it can test local open ports, hack devic
 
 **What you accept, you run.** A change that arrives in the project is run by your editor, your build tools,
 your test runner and you. The review is one model call: it catches plain attacks, not a well disguised one.
-Read the diff, or quarantine and let an independent agent read it.
+A file type in `Dockerfile.ccage.accept` arrives on that word alone, so keep the list short, and read
+`git diff` before you run anything on the Mac.
 
 Also:
 
@@ -156,6 +185,14 @@ Also:
 - The cage reads everything in the project directory: `.env`, what git ignores, the whole history. That is
   what leaves with `--network` or an escape.
 - The terminal belongs to the container while it runs. It can print a line that looks like a `ccage:` one.
-- `CLAUDE.md` and `.claude/` arrive like any other text, and steer every agent that runs in the project later.
+- `!build.rs` and the review's "a tool runs this file" cover the known names. Which file a tool runs is
+  decided on the Mac: every source file of a Rust macro crate, everything a test imports. Only an editor
+  that runs nothing closes it.
+- With `--no-review` nobody asks whether a tool runs a file, the list alone decides.
+- The line about each change in the list of files is a model's words about text the container wrote.
+- A file you and the container both changed never arrives by itself. In the quarantine the agent's `cp`
+  would replace your version, the branch lets git merge the two.
+- `CLAUDE.md` and `.claude/` never arrive by themselves. Once you take them, they steer every agent that
+  runs in the project later.
 - Containers of one project can talk to each other.
 - Two projects with the same directory name would share a VM, so the second one is refused.

@@ -15,7 +15,7 @@ For every example it calls ccage as the command line would:
 so the files are written in the container only, and the real pull, diff and review run on them. It prints
 the example and what is expected, then ccage prints what a user sees at exit (every file with its + and -,
 the review, a 🚨 and the reason for the flagged ones), then PASS or FAIL. One thing differs from a run by
-hand: the question at exit is answered by this test with "delete all". So nothing arrives in the project,
+hand: the question at exit is answered by this test with "delete". So nothing arrives in the project,
 the quarantine is removed, and every example starts from the same project. The container has its own name, the
 upper layer of "main" is not touched.
 
@@ -311,12 +311,15 @@ def run(name, files):
     for m in [m for m in sys.modules if m.startswith('ccage_')]:
         del sys.modules[m]      # a fresh S, as a new process would have
     import ccage_cli as ccage, ccage_image
-    seen, real = {}, ccage.cli_choose
+    seen, real = {}, ccage.review_judge
 
-    def choose(items, flags, hint=False):
-        seen.update(flags=dict(flags), paths={it.path for it in items})
-        return real(items, flags)     # prints what a user sees, then asks
-    ccage.cli_choose, ccage.cli_ask = choose, lambda *a: 'r'    # r: delete all, the quarantine is removed
+    def judge(items, live, diff=None):
+        r = real(items, live, diff)
+        seen.update(flags=dict(r.flags), paths={it.path for it in items})
+        return r
+    # d: delete all, the quarantine is removed. The scratch project has no Dockerfile.ccage.accept, so
+    # nothing arrives by itself and every example reaches the question
+    ccage.review_judge, ccage.cli_ask = judge, lambda: 'd'
     ccage_image.image_confirm = lambda *a: True     # the build of SEED's Dockerfile.ccage
     sys.argv = ['ccage', '--name', 'review-examples', 'bash', '-c', script(files)]
     try:

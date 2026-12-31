@@ -16,7 +16,9 @@ HOME = os.path.expanduser('~/Library/ccage')
 MAX_PATH, MAX_FILE, MAX_FILES, MAX_TOTAL, PULL_TIMEOUT = 1024, 20 << 20, 5000, 200 << 20, 120
 ASK_ABOVE, NO_REVIEW_ABOVE = 50_000, 200_000
 S = types.SimpleNamespace(
-    live=False, review=False, noreview=False, accept=False, network=False, cname='main',
+    live=False, review=False, noreview=False, network=False, cname='main',
+    accept=([], []),    # Dockerfile.ccage.accept: the patterns that arrive without a question, and the ! ones
+    held={},        # path -> the tool that runs the file by itself, said by the review in --live
     snap={},        # path -> (mtime, size) of the Mac's file when both sides last agreed on it
     tracked=[],     # what git tracked at start, the files --live copies into the container
     seen={},        # upper layer entry -> (type, size, ctime) that was already handled

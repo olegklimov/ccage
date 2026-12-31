@@ -118,11 +118,11 @@ branch is better for a human with git tools.
 
 ## Todo
 
-- [ ] `Dockerfile.ccage.accept`: generate it with its comment, never take it from the container, the fixed exclusions, `!` lines
-- [ ] review: structured answer, the second question, a summary per file
-- [ ] exit: review first, then the list of files with summaries, then copy or the question
-- [ ] `--live`: listed files arrive, the rest and the self-running ones wait for the exit
-- [ ] the branch `ccage/<name>` as a second place to hold changes, with its prompt
-- [ ] remove `--accept` and the both-sides branch
-- [ ] README: Restricted Mode with the link, the table, "Limitations"
-- [ ] `not-much-is-safe-report.md`
+- [x] `Dockerfile.ccage.accept`: generate it with its comment, never take it from the container, the fixed exclusions, `!` lines -- DONE checked offline, the generating model call was not run. Any name that starts with a dot is excluded, not only directories
+- [x] review: structured answer, the second question, a summary per file -- DONE parsing checked offline with a given answer, no real model call yet
+- [x] exit: review first, then the list of files with summaries, then copy or the question -- DONE not run in a VM
+- [x] `--live`: listed files arrive, the rest and the self-running ones wait for the exit -- DONE not run in a VM. The dialog on a flag lost "Allow"
+- [x] the branch `ccage/<name>` as a second place to hold changes, with its prompt -- DONE checked in a scratch repository
+- [x] remove `--accept` and the both-sides branch -- DONE a file changed on both sides forces the question
+- [x] README: Restricted Mode with the link, the table, "Limitations" -- DONE the link was not opened
+- [x] `not-much-is-safe-report.md` -- DONE

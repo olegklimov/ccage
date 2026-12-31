@@ -1,10 +1,15 @@
-"""The review: one model call from the Mac reads the diff of a batch and flags files. The prompt is prompt_review.txt."""
-import json, os, re, secrets, shutil, subprocess, tempfile, urllib.request
+"""The review: one model call from the Mac reads the diff of a batch. Per file it says whether the change looks
+like an attack, whether a tool runs the file by itself, and what changed. The prompt is prompt_review.txt."""
+import json, os, secrets, shutil, subprocess, tempfile, types, urllib.request
 
 from ccage_base import ASK_ABOVE, NO_REVIEW_ABOVE, S, count, prompt, say
 
 MODEL = 'claude-sonnet-5-6'
 PROMPT = prompt('prompt_review.txt').strip()
+SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['files'], 'properties': {'files': {
+    'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
+                               'required': ['path', 'summary', 'attack', 'runs'],
+                               'properties': {k: {'type': 'string'} for k in ('path', 'summary', 'attack', 'runs')}}}}}
 
 
 def review_stage(items, where):
@@ -30,10 +35,13 @@ def review_stage(items, where):
     return ''.join(diff)
 
 
-def review_model(text):
-    """One model call from the Mac. Returns the text of the answer, or what went wrong."""
+def review_model(text, schema=None):
+    """One model call from the Mac. Returns the text of the answer, or what went wrong. With a schema the
+    answer is JSON of that shape."""
     body = {'model': MODEL, 'max_tokens': 8000, 'output_config': {'effort': 'medium'},
             'messages': [{'role': 'user', 'content': text}]}
+    if schema:
+        body['output_config']['format'] = {'type': 'json_schema', 'schema': schema}
     head = {'content-type': 'application/json', 'anthropic-version': '2026-10-21',
             'x-api-key': os.environ['ANTHROPIC_API_KEY']}
     try:
@@ -48,44 +56,53 @@ def review_model(text):
 
 
 def _review(items, diff):
-    """One model call. Returns path -> reason, empty for a clean OK. Anything else than a clean OK is flagged."""
-    text = review_model(PROMPT.format(tag='diff-' + secrets.token_hex(8), diff=diff))
-    lines = text.splitlines() or ['an empty answer']
-    if lines[0] == 'OK':
-        return {}
-    found = {}
-    for line in lines[1:]:
-        for it in items:
-            m = re.match(r'\W*(?:new/|old/)?%s\W*:\s*(.+)' % re.escape(it.path), line)
-            if m:
-                found[it.path] = 'review: ' + m[1][:300]
-    # a verdict that names no file of the batch is about all of them
-    return found or {it.path: 'review: ' + ' '.join(lines[:2])[:300] for it in items}
+    """One model call. Returns three path -> text: flagged with the reason, run by a tool by itself with the
+    tool, and a line about every change. An answer of another shape, or without a file, is a flag."""
+    text = review_model(PROMPT.format(tag='diff-' + secrets.token_hex(8), diff=diff), SCHEMA)
+    paths, flags, held, notes = {it.path for it in items}, {}, {}, {}
+    try:
+        for row in json.loads(text)['files']:
+            p = row['path']
+            if p not in paths and p[:4] in ('new/', 'old/'):
+                p = p[4:]
+            if p not in paths:
+                continue
+            notes[p] = row['summary'].strip()[:100]
+            if row['attack'].strip():
+                flags[p] = 'review: ' + row['attack'].strip()[:300]
+            elif row['runs'].strip():
+                held[p] = 'runs by itself: ' + row['runs'].strip()[:300]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {p: 'review: ' + (text[:300] or 'an empty answer') for p in paths}, {}, {}
+    flags.update({p: 'review: the answer does not have this file' for p in paths if p not in notes})
+    return flags, held, notes
 
 
 def review_judge(items, live, diff=None):
-    """Returns (path -> reason, whether the diff is above 50k). At exit the diff is the quarantine's, and the
-    review says when it starts and what it found."""
-    flags = {it.path: 'not text, not an image' for it in items if it.kind == 'other'}
+    """Returns flags and held (path -> reason), notes (path -> what changed) and big: the diff is above 50k.
+    A flag is an attack, held is a file some tool on the Mac runs by itself. At exit the diff is the
+    quarantine's, and the review says when it starts and what it found."""
+    r = types.SimpleNamespace(flags={it.path: 'not text, not an image' for it in items if it.kind == 'other'},
+                              held={}, notes={}, big=False)
     texts = [it for it in items if it.kind in ('text', 'deleted')]
     if not S.review or not texts:
-        return flags, False
+        return r
     if diff is None:
         tmp = tempfile.mkdtemp(dir=S.state)
         try:
             diff = review_stage(texts, tmp)
         finally:
             shutil.rmtree(tmp)
-    big = len(diff) > ASK_ABOVE
-    if live and (flags or big):     # this batch waits for the exit, the review runs there
-        return flags, big
+    r.big = len(diff) > ASK_ABOVE
+    if live and r.big:     # this batch waits for the exit, the review runs there
+        return r
     if len(diff) > NO_REVIEW_ABOVE:
         say('No AI review: the diff is %dk, the limit is %dk' % (len(diff) // 1000, NO_REVIEW_ABOVE // 1000))
-        return flags, big
+        return r
     if not live:
         say('reviewing %s (%dk of diff) with %s...' % (count(len(texts), 'text file'), len(diff) // 1000 + 1, MODEL))
-    found = _review(texts, diff)
-    flags.update(found)
+    found, r.held, r.notes = _review(texts, diff)
+    r.flags.update(found)
     if not live:
         say('review: %s' % ('🚨 %d flagged' % len(found) if found else 'clean'))
-    return flags, big
+    return r
