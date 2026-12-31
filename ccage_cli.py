@@ -396,7 +396,7 @@ def main():
         else:
             mac = vm_wall(door and door.port)
             cmd += ['-e', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1']
-            say('the container reaches the Claude API and %s' % (count(len(S.hosts), 'host') + ' of Dockerfile.ccage.hosts' if S.hosts else 'nothing else'))
+            say('the container reaches the Claude API via proxy and %s' % (count(len(S.hosts), 'host') + ' of Dockerfile.ccage.hosts' if S.hosts else 'nothing else'))
     except Refused as e:
         die('no network setup: %s' % e)
     if door:

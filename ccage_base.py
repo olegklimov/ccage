@@ -39,9 +39,13 @@ def show(s, nl=False):
     return ''.join(c if c.isprintable() or (nl and c == '\n') else '?' for c in str(s))
 
 
-def green(s):
+def green(s, color=32):
     """A text ccage quotes as a whole: a file, a prompt for an agent."""
-    return '\033[32m%s\033[m' % s if sys.stderr.isatty() and not os.environ.get('NO_COLOR') else s
+    return '\033[%dm%s\033[m' % (color, s) if sys.stderr.isatty() and not os.environ.get('NO_COLOR') else s
+
+
+def red(s):
+    return green(s, 31)
 
 
 def count(n, what='file'):

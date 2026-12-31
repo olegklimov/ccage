@@ -5,7 +5,7 @@ directory of this container in the VM, with upper/, work/ and merged/ of its ove
 """
 import fcntl, io, os, re, shlex, subprocess, sys, threading
 
-from ccage_base import MAX_FILE, MAX_FILES, MAX_PATH, MAX_TOTAL, PULL_TIMEOUT, Refused, S, die, lock, say, show
+from ccage_base import MAX_FILE, MAX_FILES, MAX_PATH, MAX_TOTAL, PULL_TIMEOUT, Refused, S, die, lock, red, say, show
 
 VM_MOUNT = '''set -e
 mkdir -p "$1/upper" "$1/work" "$1/merged"
@@ -196,8 +196,8 @@ def vm_refused():
     except Refused:
         return
     if names:
-        say('the wall refused these names. The ones you want go into Dockerfile.ccage.hosts:')
-        sys.stderr.write(''.join('    %s\r\n' % show(n[:100]) for n in names))
+        say('The container tried to reach these hosts and could not, because they are not in Dockerfile.ccage.hosts. You are in control: you can add legit hosts to the file.')
+        sys.stderr.write(red('\r\n'.join(show(n[:100]) for n in names)) + '\r\n')
 
 
 def vm_start():
