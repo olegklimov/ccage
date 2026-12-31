@@ -39,7 +39,8 @@ VM_HOST = 'getent hosts host.lima.internal | cut -d" " -f1'
 # - A second dnsmasq on docker0. It forwards a listed name and its subdomains to the VM's resolver and puts
 #   the addresses of the answer into the nft set ok4. Any other name is REFUSED, with a line in the log.
 # - An nft table. DNS from docker0 to any address lands in that dnsmasq. Other traffic passes to an address
-#   in ok4 and to the given ports of the Mac, the rest is rejected, IPv6 too.
+#   in ok4 and to the given ports of the Mac, the rest is rejected, IPv6 too. Answers to a connection that
+#   came from outside pass, so a port published with -p works.
 # The rules are swapped in one step. dnsmasq restarts only when the hosts changed, and then ok4 is emptied.
 # A network made by `docker network create` is not behind the wall: docker's own resolver asks from the VM.
 # Prints the Mac's address and the size of the DNS log.
@@ -67,11 +68,13 @@ table inet ccage {
     }
     chain to_vm {
         type filter hook input priority filter - 10;
+        iifname docker0 ct state established,related accept
         iifname docker0 meta l4proto { tcp, udp } th dport 5399 accept
         iifname docker0 reject
     }
     chain to_world {
         type filter hook forward priority filter - 10;
+        iifname docker0 ct state established,related accept
         iifname docker0 ip daddr @ok4 accept
         $MAC
         iifname docker0 reject
@@ -208,7 +211,7 @@ def vm_start():
     if subprocess.run(['colima', 'status', '--profile', profile], capture_output=True).returncode:
         if S.forget:
             die('the VM %s is not running, nothing was removed' % profile)
-        say('starting the VM %s, it mounts %s read-only' % (profile, S.root))
+        say('Starting the VM %s, it mounts %s read-only' % (profile, S.root))
         args = shlex.split(os.environ.get('CCAGE_VM_ARGS', '--cpu 4 --memory 12 --disk 100'))
         if subprocess.run(['colima', 'start', '--profile', profile, '--activate=false', '--vm-type', 'vz', '--vz-rosetta',
                            '--mount-type', 'virtiofs', '--ssh-agent=false', '--mount', S.root] + args).returncode:

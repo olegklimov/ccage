@@ -11,7 +11,7 @@
   --live                       each batch arrives after a clean review, Mac edits of tracked files go in
   --live --no-review           text and images arrive as they happen, unread
   --name NAME                  a second container on the same project, with its own upper layer (default: main)
-  --forget                     delete what the container NAME left in the VM: dependencies, caches, changes you did not take
+  --forget                     delete what the container NAME left in the VM: conversations, dependencies, changes you did not take
   --network                    the container has the whole internet (default: the hosts of Dockerfile.ccage.hosts)
 
 At exit ccage lists the files that arrived, created and deleted ones included, the way git pull does.
@@ -35,7 +35,7 @@ Environment: CCAGE_VM_ARGS (default "--cpu 4 --memory 12 --disk 100"), CCAGE_DOC
 import hashlib, os, re, shlex, shutil, signal, subprocess, sys, tempfile, threading, time
 
 import ccage_proxy
-from ccage_base import HOME, Refused, S, count, die, git, lock, say, show, stamp
+from ccage_base import HOME, Refused, S, count, die, git, green, lock, say, show, stamp
 from ccage_vm_ops import VM_CLEAN, VM_FORGET, VM_HOST, VM_MOUNT, vm, vm_refused, vm_start, vm_wall
 from ccage_pull import pull_arrive, pull_batch
 from ccage_review import review_judge, review_stage
@@ -366,7 +366,9 @@ def main():
     work = '/workspace/' + S.name
     cmd = S.docker + ['run', '--rm', '--init', '--name', 'ccage-' + S.cname, '--user', '0:0',
                       '--cap-drop', 'ALL', '--cap-add', 'DAC_OVERRIDE', '--security-opt', 'no-new-privileges', '-w', work,
-                      '-v', S.vmdir + '/merged:' + work, '-v', '%s/.git:%s/.git:ro' % (S.root, work)]
+                      '-v', S.vmdir + '/merged:' + work, '-v', '%s/.git:%s/.git:ro' % (S.root, work),
+                      # Claude Code's conversations stay in the VM, so that --resume works. Not the Mac's ~/.claude
+                      '-v', S.vmdir + '/claude:/tmp/.claude']
     # The credential stays here. The container gets the token of the proxy under the credential's name,
     # through the environment of docker, so that it is in no command line.
     env, door = dict(os.environ), None
@@ -446,6 +448,8 @@ def main():
                 if notes:
                     say('The proxy that keeps your API key on the Mac passed %s to the Claude API and %s: %s' % (count(door.passed, 'request'), word, ', '.join(
                         '%s (%d)' % (show(k), n) for k, n in sorted(notes.items())[:10])))
+        sys.stderr.write('%s            # the VM is still running, this frees its memory\r\n%s   # this deletes VM and its disk (docker build cache and chat history)\r\n'
+                         % (green('colima stop --profile ' + S.vm), green('colima delete --data --profile ' + S.vm)))
     return rc
 
 
