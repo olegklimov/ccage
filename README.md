@@ -171,69 +171,6 @@ Python 3.9 or newer, standard library only.
    model call, you choose at exit, and `--live` wants `--no-review` said.
 
 
-## Dependencies
-
-The recipe for pip. `dockerfile_examples.py` runs it: nothing is installed in the image, the cage
-installs without the network, the second launch finds `.venv` and installs nothing.
-
-`Dockerfile.ccage`:
-
-```dockerfile
-FROM node:22
-RUN npm install -g @anthropic-ai/claude-code
-RUN apt-get update && apt-get install -y --no-install-recommends python3-venv python3-pip
-COPY requirements.txt ccage-setup.sh /deps/
-RUN ! grep -vE '^(#.*| *([A-Za-z0-9._-]+==[A-Za-z0-9._+!-]+)?( *--hash=sha256:[0-9a-f]{64})*( *\\)?)$' /deps/requirements.txt
-RUN pip3 download --only-binary :all: --require-hashes -d /wheels -r /deps/requirements.txt
-RUN install -m 755 /deps/ccage-setup.sh /usr/local/bin/ccage-setup
-```
-
-`Dockerfile.ccage.dockerignore`:
-
-```
-# everything is ignored
-*
-# except
-!requirements.txt
-!ccage-setup.sh
-```
-
-`ccage-setup.sh`. CCage runs `/usr/local/bin/ccage-setup` of the image in the cage at every launch,
-before `claude`:
-
-```sh
-#!/bin/sh
-# Runs in the cage at every launch, before claude. There is no network here: the packages come from /wheels.
-set -e
-want=$(sha256sum requirements.txt)
-[ "$(cat .venv/.ccage-setup 2>/dev/null)" != "$want" ] || exit 0
-python3 -m venv .venv
-.venv/bin/pip install -q --no-index --find-links /wheels --require-hashes -r requirements.txt
-echo "$want" > .venv/.ccage-setup
-```
-
-And `.venv/` in `.gitignore`, so that it stays in the VM.
-
-- `pip download --only-binary :all:` saves wheels and unpacks nothing. `pip install` in the build runs
-  code: a source package runs its `setup.py`, and a wheel can carry a `.pth` file that runs at the next
-  start of Python.
-- The `grep` line is part of the recipe. It lets through comments and `name==version --hash=sha256:...`.
-  Without it `requirements.txt` decides what pip does: a line `--no-binary :all:` in it, or a URL of a
-  source archive, makes `pip download` run that package's build code, whatever the command line says.
-- `requirements.txt` has hashes and every dependency of a dependency. `pip-compile --generate-hashes`
-  writes such a file.
-- A package without a wheel makes the download fail. Put it into a file of its own, fetch its archive
-  with `ADD <url> /wheels/`, and download the wheels of its build tools (`setuptools`) the same way as
-  the rest. The cage builds it at `pip install`, which checks the hash. Tried by hand, not in
-  `dockerfile_examples.py`.
-- The whitelist takes `*` on the first line, then `!` and a plain path per line: a file, or a directory.
-  No wildcards.
-- The build runs without BuildKit: no `RUN --mount`, no heredocs, no `# syntax=`.
-- cargo: `cargo fetch --locked` in the build, `cargo build --offline` in the cage. Not tested.
-- npm: `npm ci --ignore-scripts` in the build with the npm cache at a fixed path, `npm ci --offline` in
-  the cage. Not tested.
-
-
 ## How strong it actually is?
 
 Claude Code is not intentionally destructive, but it might be randomly destructive from time to time.
