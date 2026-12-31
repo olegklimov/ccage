@@ -1,0 +1,57 @@
+FROM python:3.10-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1 \
+    RUSTUP_HOME=/opt/rustup \
+    CARGO_HOME=/opt/cargo \
+    CARGO_TARGET_DIR=/opt/cargo-target \
+    PATH=/opt/venv/bin:/opt/cargo/bin:$PATH
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        curl \
+        ca-certificates \
+        git \
+    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN npm i -g @anthropic-ai/claude-code@2.1.143
+
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable \
+    && for f in /opt/cargo/bin/*; do ln -s "$f" /usr/local/bin/$(basename "$f"); done
+
+RUN python -m venv /opt/venv
+
+RUN pip install --upgrade pip wheel \
+    && pip install \
+        ib_async \
+        numpy \
+        matplotlib \
+        scipy \
+        aiohttp \
+        asyncpg \
+        pyyaml \
+        pyarrow \
+        lightgbm \
+        tqdm \
+    && pip install --index-url https://download.pytorch.org/whl/cpu \
+        torch
+
+WORKDIR /workspace/plain
+
+# Editable install done here instead of by the entrypoint; it resolves to the mounted sources.
+COPY setup.py ./
+COPY kirchenmaus/ kirchenmaus/
+RUN pip install -e .
+
+# The data files are there in case the crate embeds them at compile time.
+COPY timeslots.json data_bins.yaml typical_qqq_beta.yaml ./
+COPY rust/ rust/
+# Keep the compiled dependencies but drop the crate's own output: cargo compares
+# mtimes, and could take it as fresh for older mounted sources.
+RUN cd rust \
+    && cargo build --release \
+    && cargo clean --release -p "$(cargo pkgid)"

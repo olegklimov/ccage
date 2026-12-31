@@ -1,0 +1,11 @@
+deb.debian.org
+deb.nodesource.com
+registry.npmjs.org
+sh.rustup.rs
+static.rust-lang.org
+index.crates.io
+static.crates.io
+pypi.org
+files.pythonhosted.org
+download.pytorch.org
+download-r2.pytorch.org
