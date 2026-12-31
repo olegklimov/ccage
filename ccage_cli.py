@@ -6,9 +6,8 @@ ccage: run Claude Code in a well isolated container: no disk access, whitelist n
   ccage [flags] bash [...]     A shell in the same container.
   ccage help or --help         This text.
 
-  (no flag)                    At exit auto review of the changes.
-  --live                       File types in Dockerfile.ccage.accept are copied into the project dir after a clean auto review.
-                               The rest waits for the exit.
+  (no flag)                    At exit auto review of the changes, quarantine if something bad is found.
+  --live                       File types in Dockerfile.ccage.accept are copied into the project dir after a clean auto review, live.
                                Bi-directional: Mac edits of tracked files are sent to container, too.
 
   --no-review                  No auto review (model call), file types in Dockerfile.ccage.accept copied into the project,
@@ -166,12 +165,13 @@ TAKE_B = '''print the commands for me to take the changes: `git merge %(b)s` whe
 my working tree has no changes of its own and no untracked copy of these files, else
 `git restore --source %(b)s -- <path>` for each changed file and rm for each deleted one,
 and last `git branch -D %(b)s`.'''
+EARLY = '''Some of the files are already in my project as the agent left them: they were copied earlier, and are
+here for you to see the whole change.
+'''
 REVIEW = '''
 %(where)s
 Don't run binary files, don't put them into libraries or programs that they might be designed to exploit.
-Some of the files may already be in my project as the agent left them: they were copied earlier, and are
-here for you to see the whole change.
-
+%(early)s
 Then review how safe the changes are to copy to %(root)s
 On my machine editors, build tools, test runners, git and I will run what is in them. Look for commands
 that download and run code, install scripts, git hooks, editor tasks or CI steps that the change does not
@@ -193,6 +193,7 @@ def _instruct(q, n, branch=None):
         % (count(n), branch, green('git show ' + branch)) if branch else '%s left in the quarantine' % count(n)))
     S.prompted = True
     d = dict(n=count(n, 'modified file'), q=q, b=branch, root=S.root)
+    d['early'] = EARLY * bool(S.log)
     sys.stderr.write(green(REVIEW % dict(d, where=(WHERE_B if branch else WHERE_Q) % d, take=(TAKE_B if branch else TAKE_Q) % d)) + '\n')
 
 
@@ -236,7 +237,7 @@ def _finish():
         # review has nothing to say. Otherwise all of them wait for a reader, there or on a branch
         q = os.path.join(HOME, 'quarantine.noindex', S.name, time.strftime('%Y%m%d-%H%M%S-') + S.cname)
         diff = _hold(q, items)
-        say('The container changed %s. They are held outside of your project, in %s' % (count(len(items)), q))
+        say('The container changed %s, held outside of your project in %s' % (count(len(items)), q))
         a = 'q'
         try:
             r = review_judge(items, False, diff)
