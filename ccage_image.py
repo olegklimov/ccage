@@ -3,11 +3,10 @@
 A missing Dockerfile.ccage is written by one model call, the prompt is prompt_write_dockerfile.txt. The user
 reads both files before the build, and the build runs behind the wall.
 """
-import io, os, re, secrets, subprocess, sys, tarfile
+import os, re, secrets, shlex, subprocess, sys
 
-from ccage_base import DOCKERFILE, HOSTS, Refused, S, die, prompt, say, show
+from ccage_base import Refused, S, die, green, prompt, say, show
 from ccage_vm_ops import vm_refused, vm_wall
-from ccage_pull import pull_linked
 from ccage_review import MODEL, review_model
 
 WRITE = prompt('prompt_write_dockerfile.txt')
@@ -41,15 +40,15 @@ def image_hosts():
     """The names in Dockerfile.ccage.hosts. A line covers its subdomains, so a bare `com` would be every .com:
     two labels at least, the last one letters. evil.com passes too, the user reading the list is the check."""
     try:
-        with open(os.path.join(S.root, HOSTS), encoding='utf-8') as f:
+        with open(os.path.join(S.root, 'Dockerfile.ccage.hosts'), encoding='utf-8') as f:
             names = [s.strip() for s in f.read().splitlines() if s.strip() and not s.startswith('#')]
     except FileNotFoundError:
         return []
     except (OSError, UnicodeDecodeError) as e:
-        raise Refused('%s: %s' % (HOSTS, e))
+        raise Refused('Dockerfile.ccage.hosts: %s' % e)
     bad = [n for n in names if not re.fullmatch(r'([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}', n) or len(n) > 253]
     if bad or len(names) > 200:
-        raise Refused('%s: a line is a host name like pypi.org, 200 at most. It has: %s' % (HOSTS, show(' '.join(bad[:5]))))
+        raise Refused('Dockerfile.ccage.hosts: a line is a host name like pypi.org, 200 at most. It has: %s' % show(' '.join(bad[:5])))
     return names
 
 
@@ -62,33 +61,20 @@ def image_generate():
     except (OSError, UnicodeDecodeError):
         original = None
     if original is None or not S.key:
-        say('no %s, and no %s to write it from. A prompt for an agent on the Mac:'
-            % (DOCKERFILE, 'Dockerfile' if original is None else 'ANTHROPIC_API_KEY'))
-        green, plain = ('\033[32m', '\033[m') if sys.stderr.isatty() and not os.environ.get('NO_COLOR') else ('', '')
-        sys.stderr.write('\n' + green + WRITE_AGENT.format(name=S.name, root=S.root) + plain + '\n')
+        say('no Dockerfile.ccage, and no %s to write it from. A prompt for an agent on the Mac:'
+            % ('Dockerfile' if original is None else 'ANTHROPIC_API_KEY'))
+        sys.stderr.write('\n' + green(WRITE_AGENT.format(name=S.name, root=S.root)) + '\n')
         sys.exit(1)
-    say('no %s, writing it and %s from the Dockerfile with %s...' % (DOCKERFILE, HOSTS, MODEL))
+    say('no Dockerfile.ccage, writing it and Dockerfile.ccage.hosts from the Dockerfile with %s...' % MODEL)
     text = review_model(WRITE_MODEL.format(name=S.name, tag='project-' + secrets.token_hex(8), dockerfile=original,
                                     files='\n'.join(S.tracked[:300])))
     d, h = re.search(r'<dockerfile>\n(.*?)</dockerfile>', text, re.S), re.search(r'<hosts>\n(.*?)</hosts>', text, re.S)
     if not d or not h:
         die('the answer does not have the two files: %s' % show(text[:300]))
-    for name, body in ((DOCKERFILE, d[1]), (HOSTS, h[1])):
-        with open(os.path.join(S.root, name), 'x' if name == DOCKERFILE else 'w') as f:
+    for name, mode, body in (('Dockerfile.ccage', 'x', d[1]), ('Dockerfile.ccage.hosts', 'w', h[1])):
+        with open(os.path.join(S.root, name), mode) as f:
             f.write(body)
-
-
-def _context():
-    """What the build receives: Dockerfile.ccage and the regular files git tracks, as a tar. A directory given
-    to docker would bring what git ignores: .env, node_modules."""
-    out = io.BytesIO()
-    # GNU format: the default one starts with an extended header, and docker takes stdin for a Dockerfile
-    with tarfile.open(fileobj=out, mode='w', format=tarfile.GNU_FORMAT) as tar:
-        for p in dict.fromkeys([DOCKERFILE] + S.tracked):
-            f = os.path.join(S.root, p)
-            if os.path.isfile(f) and not os.path.islink(f) and not pull_linked(os.path.dirname(f)):
-                tar.add(f, arcname=p)
-    return out.getvalue()
+    S.origin = 'written'
 
 
 def image_confirm(text):
@@ -102,21 +88,26 @@ def image_confirm(text):
 
 def image_build(image, baked, names):
     """Shows what the build runs and the hosts it reaches, asks, builds in the VM of the project."""
-    say('%s is missing in the VM, or %s changed. The build runs as root in the VM and receives the files git tracks' % (image, DOCKERFILE))
-    with open(os.path.join(S.root, DOCKERFILE), errors='replace') as f:
-        steps = [s for s in f.read().splitlines() if s.strip()]
-    say('%s:' % DOCKERFILE)
-    sys.stderr.write(''.join('    %s\n' % show(s) for s in steps))
-    say('%s, what the build and the container reach. A host that takes uploads is a way out:' % HOSTS)
-    sys.stderr.write(''.join('    %s\n' % n for n in names or ['(no host)']))
+    with open(os.path.join(S.root, 'Dockerfile.ccage'), errors='replace') as f:
+        text = f.read()
+    say('%s Dockerfile.ccage (what that is: a development environment with the necessary tooling, Claude Code, not stripped)' % S.origin)
+    sys.stderr.write(green(show(text, nl=True).strip('\n')) + '\n')
+    say('%s Dockerfile.ccage.hosts (a minimal list will not allow potential malware to work properly, especially to reach a smart AI model to attack you)' % S.origin)
+    sys.stderr.write(green('\n'.join(names or ['(no host)'])) + '\n')
+    # The build receives a tar of Dockerfile.ccage and the files git tracks. A directory given to docker would
+    # bring what git ignores: .env, node_modules. -n: a submodule is a directory, tar would walk all of it.
+    # gnutar without the Mac's metadata: an extended header comes first, and docker takes stdin for a Dockerfile.
+    # Without BuildKit, on the default network: that is docker0, behind the wall
+    cmd = ("cd %s && (git ls-files -z; printf 'Dockerfile.ccage\\0') | COPYFILE_DISABLE=1 tar -n --format gnutar --null -T - -cf - | DOCKER_BUILDKIT=0 %s"
+           % (shlex.quote(S.root), shlex.join(S.docker + ['build', '--label', 'baked=' + baked, '-t', image, '-f', 'Dockerfile.ccage', '-'])))
+    say('The build runs in an isolated VM called "%s", your home directory is not mounted there, and the network is restricted. That makes it a safer option compared to a regular docker build. The command I am about to run:' % S.vm)
+    sys.stderr.write(green(cmd) + '\n')
     if not image_confirm('build'):
         die('no build' if sys.stdin.isatty() else 'no build: no terminal to ask')
-    # Without BuildKit, on the default network: that is docker0, behind the wall
     try:
         vm_wall(None)
     except Refused as e:
         die('no build: %s' % e)
-    cmd = S.docker + ['build', '--label', 'baked=' + baked, '-t', image, '-f', DOCKERFILE, '-']
-    if subprocess.run(cmd, input=_context(), env=dict(os.environ, DOCKER_BUILDKIT='0')).returncode:
+    if subprocess.run(cmd, shell=True).returncode:
         vm_refused()
-        die('the build failed. %s is yours to fix' % DOCKERFILE)
+        die('the build failed. Dockerfile.ccage is yours to fix')

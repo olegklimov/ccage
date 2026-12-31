@@ -13,8 +13,6 @@ ccage_proxy stands alone.
 import fcntl, os, subprocess, sys, threading, types
 
 HOME = os.path.expanduser('~/Library/ccage')
-DOCKERFILE = 'Dockerfile.ccage'
-HOSTS = DOCKERFILE + '.hosts'
 MAX_PATH, MAX_FILE, MAX_FILES, MAX_TOTAL, PULL_TIMEOUT = 1024, 20 << 20, 5000, 200 << 20, 120
 ASK_ABOVE, NO_REVIEW_ABOVE = 50_000, 200_000
 S = types.SimpleNamespace(
@@ -27,7 +25,8 @@ S = types.SimpleNamespace(
     flags={},       # path -> reason, flagged in --live and not allowed
     bad={},         # path -> why it is never taken
     log={},         # path -> (first, last) change of it that arrived, for the list at exit
-    dnslog=0,       # the size of the DNS log in the VM when this run set the wall, refused names are after it
+    origin='existing',  # 'written' when this run wrote Dockerfile.ccage, the word before its name when shown
+    dnslog=0,      # the size of the DNS log in the VM when this run set the wall, refused names are after it
     told=set(), ask=False, arrived=0, last='', done=threading.Event())
 
 
@@ -38,6 +37,11 @@ class Refused(Exception):
 def show(s, nl=False):
     """What the container named or a model said, safe to print."""
     return ''.join(c if c.isprintable() or (nl and c == '\n') else '?' for c in str(s))
+
+
+def green(s):
+    """A text ccage quotes as a whole: a file, a prompt for an agent."""
+    return '\033[32m%s\033[m' % s if sys.stderr.isatty() and not os.environ.get('NO_COLOR') else s
 
 
 def count(n, what='file'):

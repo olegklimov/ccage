@@ -35,7 +35,7 @@ Environment: CCAGE_VM_ARGS (default "--cpu 4 --memory 12 --disk 100"), CCAGE_DOC
 import hashlib, os, re, shlex, shutil, signal, subprocess, sys, tempfile, threading, time
 
 import ccage_proxy
-from ccage_base import DOCKERFILE, HOME, HOSTS, Refused, S, count, die, git, lock, say, show, stamp
+from ccage_base import HOME, Refused, S, count, die, git, lock, say, show, stamp
 from ccage_vm_ops import VM_CLEAN, VM_FORGET, VM_HOST, VM_MOUNT, vm, vm_refused, vm_start, vm_wall
 from ccage_pull import pull_arrive, pull_batch
 from ccage_review import review_judge, review_stage
@@ -333,11 +333,11 @@ def main():
 
     image = S.name + '-cc:latest'
     S.tracked = git('ls-files', '-z').decode(errors='surrogateescape').split('\0')[:-1]
-    if not os.path.lexists(os.path.join(S.root, DOCKERFILE)):
+    if not os.path.lexists(os.path.join(S.root, 'Dockerfile.ccage')):
         image_generate()
     try:
         S.hosts = image_hosts()
-        with open(os.path.join(S.root, DOCKERFILE), 'rb') as f:
+        with open(os.path.join(S.root, 'Dockerfile.ccage'), 'rb') as f:
             baked = hashlib.sha256(f.read()).hexdigest()[:16]
     except (Refused, OSError) as e:
         die(str(e))
@@ -396,7 +396,7 @@ def main():
         else:
             mac = vm_wall(door and door.port)
             cmd += ['-e', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1']
-            say('the container reaches the Claude API and %s' % (count(len(S.hosts), 'host') + ' of ' + HOSTS if S.hosts else 'nothing else'))
+            say('the container reaches the Claude API and %s' % (count(len(S.hosts), 'host') + ' of Dockerfile.ccage.hosts' if S.hosts else 'nothing else'))
     except Refused as e:
         die('no network setup: %s' % e)
     if door:

@@ -6,7 +6,7 @@ pull_arrive() is the only place that writes into the project.
 """
 import functools, os, re, tempfile, types, unicodedata
 
-from ccage_base import DOCKERFILE, HOSTS, MAX_FILE, MAX_FILES, MAX_PATH, MAX_TOTAL, Refused, S, git, say, show, stamp
+from ccage_base import MAX_FILE, MAX_FILES, MAX_PATH, MAX_TOTAL, Refused, S, git, say, show, stamp
 from ccage_vm_ops import VM_GET, vm, vm_listing, vm_parse
 
 IMAGES = {'.jpg': b'\xff\xd8\xff', '.jpeg': b'\xff\xd8\xff', '.png': b'\x89PNG\r\n\x1a\n', '.webp': b'RIFF'}
@@ -61,8 +61,8 @@ def pull_batch():
             continue
         if len(raw) > MAX_PATH or any(_dotgit(x) or x in ('', '.', '..') for x in p.split('/')):
             bad[p] = 'a .git in the path, or a path too long'
-        elif _fold(p) in (_fold(DOCKERFILE), _fold(HOSTS)):
-            bad[p] = '%s and %s are edited on the Mac only' % (DOCKERFILE, HOSTS)
+        elif _fold(p) in (_fold('Dockerfile.ccage'), _fold('Dockerfile.ccage.hosts')):
+            bad[p] = 'Dockerfile.ccage and Dockerfile.ccage.hosts are edited on the Mac only'
         elif pull_linked(os.path.dirname(os.path.join(S.root, p))):
             bad[p] = 'a symlink of the Mac on the way'
         else:

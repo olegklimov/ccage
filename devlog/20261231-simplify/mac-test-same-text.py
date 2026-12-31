@@ -15,7 +15,7 @@ old = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(old)
 
 WHERE = {
-    ccage_base: 'HOME DOCKERFILE HOSTS MAX_PATH MAX_FILE MAX_FILES MAX_TOTAL PULL_TIMEOUT ASK_ABOVE NO_REVIEW_ABOVE',
+    ccage_base: 'HOME MAX_PATH MAX_FILE MAX_FILES MAX_TOTAL PULL_TIMEOUT ASK_ABOVE NO_REVIEW_ABOVE',
     ccage_vm_ops: 'VM_MOUNT VM_LIST VM_GET VM_PUT VM_CLEAN VM_FORGET VM_HOST VM_WALL VM_REFUSED',
     ccage_pull: 'IMAGES',
     ccage_review: 'MODEL PROMPT',

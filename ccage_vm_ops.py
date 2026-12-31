@@ -5,7 +5,7 @@ directory of this container in the VM, with upper/, work/ and merged/ of its ove
 """
 import fcntl, io, os, re, shlex, subprocess, sys, threading
 
-from ccage_base import HOSTS, MAX_FILE, MAX_FILES, MAX_PATH, MAX_TOTAL, PULL_TIMEOUT, Refused, S, die, lock, say, show
+from ccage_base import MAX_FILE, MAX_FILES, MAX_PATH, MAX_TOTAL, PULL_TIMEOUT, Refused, S, die, lock, say, show
 
 VM_MOUNT = '''set -e
 mkdir -p "$1/upper" "$1/work" "$1/merged"
@@ -196,14 +196,14 @@ def vm_refused():
     except Refused:
         return
     if names:
-        say('the wall refused these names. The ones you want go into %s:' % HOSTS)
+        say('the wall refused these names. The ones you want go into Dockerfile.ccage.hosts:')
         sys.stderr.write(''.join('    %s\r\n' % show(n[:100]) for n in names))
 
 
 def vm_start():
     """Starts the VM of the project when it does not run, and checks that it shares the project read-only
     and nothing else of the Mac."""
-    profile = 'ccage2-' + S.name
+    profile = S.vm = 'ccage2-' + S.name
     S.docker = ['docker', '--context', 'colima-' + profile]
     if subprocess.run(['colima', 'status', '--profile', profile], capture_output=True).returncode:
         if S.forget:
