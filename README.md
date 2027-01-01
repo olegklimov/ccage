@@ -37,7 +37,7 @@ talk it into the same things.
 ## What CCage does
 
 Claude Code runs in a Docker container inside a Linux VM (Colima), one VM per project. `Dockerfile.ccage`
-defines the environment, CCage writes the first one from your `Dockerfile`.
+defines the environment, CCage generates the first version for you from your `Dockerfile`.
 
 - **No access to your Mac from VM.** The VM sees only the project, read-only. Also, no docker socket, no ssh agent,
   minimum caps.
@@ -109,13 +109,11 @@ ccage: Keep the changes in the [q]uarantine directory, on a git [b]ranch, or [d]
 Quarantine means the modified files stay in a directory outside the project, where you can check it yourself or send
 an independent agent.
 
-✅ the review found nothing, ❌ the review calls it an attack, ✋ the file waits for you because of what it is.
-After ✋ and ❌ comes the reason, and the line below says what changed.
-One ✋ or ❌ and all changes of the run wait together.
+Auto review: ✅ found no problem, ❌ calls it an attack, ✋ the file waits for you because of what it is.
 
 The `--live` flag allows to get files into your tree as they are written, after a review on the fly.
+**You can participate in programming**, git-tracked files you edit are sent to the container.
 The first file that cannot arrive by itself (✋ or ❌) turns the live mode off, a popup on the Mac tells you.
-You can participate in programming, git-tracked files you edit are sent to the container.
 
 Try it, CCage explains what it does as you go.
 
@@ -153,14 +151,32 @@ Your disk outside the project is behind a second wall, the hypervisor. Breaking 
 for an SI agent. But it has network, so it can test local open ports, hack devices around your home, not fun.
 
 
-## 🚨 Limitations
+## Complacency
 
-**What you accept, you run.** A change that arrives in the project is run by your editor, your build tools,
-your test runner and you. The review is one model call: it catches plain attacks, not a well disguised one.
-A file type in `Dockerfile.ccage.accept` arrives on that word alone, so keep the list short, and read
-`git diff` before you run anything on the Mac.
+**What you accept, you might run later.** A change that arrives in the project is potentially run by your editor,
+your build tools, your test runner and you. The auto review is one model call: it catches plain attacks, not a well disguised one.
+A file type in `Dockerfile.ccage.accept` arrives on auto review alone, read `git diff` before you run
+anything on the Mac.
 
-Also:
+You really don't want any of it to run immediately before you even look at it,
+use [Restricted Mode](https://code.visualstudio.com/docs/editing/workspaces/workspace-trust) in VS Code.
+
+BTW, a simple text editor as what you need these days, IDEs are outdated and dangerous.
+Simple text editor and no development tools on host => danger level goes way down.
+
+Still want to have development environment on your Mac?
+Want to run the result of your programming on your Mac?
+Do not think if you use a container _sometimes_ your security is guaranteed, that's complacency.
+
+You need to look at what you're accepting, quarantine it, ask your favorite agent if not sure.
+Be mindful of the blast radius once you have a virus.
+It's almost inevitable in the age of AGI you'll get one of these.
+Backups, 2FA on a separate device, print passwords on paper instead of storing it in a file on the same device, consider programming and banking on two separate devices.
+Reduce software you use on host to a minumum, update what you decided you need to have.
+Don't trust this project either, send an agent to check the claims.
+
+
+## Limitations
 
 - A line of `Dockerfile.ccage.hosts` covers its subdomains: `github.io` is every site there. Read the
   generated list before the build.
