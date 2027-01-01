@@ -137,11 +137,11 @@ or a change written to pass the review.
 | VS Code trusts project folder | ✅                 | ⚠️⚠️ (5)                     | ⚠️⚠️ (5)           | ❌❌                          |
 | programming on host           | ❌                 | ❌❌                         | ❌❌               | ❌❌                          |
 
-1. Malware needs to modify your files and disguise it very well, so the model misses it, and you miss it when looking at git diff.
+1. Malware needs to look for projects and modify its files, and disguise it well, so auto review misses it, and you miss it when looking at git diff.
 2. Cannot reach its model, only Claude. A host that takes uploads (pypi.org) might be a slow communication channel, keep hosts whitelist to a minimum.
 3. Can be tuned to pass CCage review, you might still catch it.
-4. Malware needs to modify files, only you review it, do you trust yourself?
-5. Malware needs to modify your files, only needs to pass auto review, too fast for you.
+4. Malware needs to look for projects and modify its files. Only you review it, do you trust yourself?
+5. Malware needs to look for projects and modify its files. Only needs to pass auto review, too fast for you.
 
 Malware that breaks out of the container gets the network of the VM. That is hard: it needs a flaw in the
 VM's kernel, so keep Colima current. With the network the project can leave, and the malware reaches its
