@@ -43,7 +43,7 @@ defines the environment, CCage generates the first version for you from your `Do
   minimum caps.
 - **Only listed hosts are reachable.** `Dockerfile.ccage.hosts` lists them, typically package indexes. A
   firewall in the VM blocks the rest, for the docker build too, so malware in a dependency cannot call home.
-- **Files arrive from container to your project only after a review.** `Dockerfile.ccage.accept` lists
+- **Files arrive from the container to your project only after a review.** `Dockerfile.ccage.accept` lists
   the file types that arrive after a clean auto review, which blocks simple attacks. An image on that list
   is looked at by the model too.
   Other file types go to quarantine. Always to quarantine, whatever the list says: files that start with a dot,
@@ -51,7 +51,7 @@ defines the environment, CCage generates the first version for you from your `Do
   What git ignores (`node_modules`, caches) stays in the VM, and a change in `.git` is never copied.
 - **Your API key stays on the Mac.** The container gets a throwaway token.
 - **CCage needs [Restricted Mode](https://code.visualstudio.com/docs/editing/workspaces/workspace-trust) in VS Code** for the project folder.
-  An editor might project files by itself: tasks, build scripts, linter configs, test discovery.
+  An editor might run project files by itself: tasks, build scripts, linter configs, test discovery.
   For other editors, talk to your favorite model about what your editor will automatically run.
 
 
@@ -137,18 +137,18 @@ or a change written to pass the review.
 | VS Code trusts project folder | ✅                 | ⚠️⚠️ (5)                     | ⚠️⚠️ (5)           | ❌❌                          |
 | programming on host           | ❌                 | ❌❌                         | ❌❌               | ❌❌                          |
 
-1. Malware needs to look for projects and modify its files, and disguise it well, so auto review misses it, and you miss it when looking at git diff.
-2. Cannot reach its model, only Claude. A host that takes uploads (pypi.org) might be a slow communication channel, keep hosts whitelist to a minimum.
+1. Malware needs to look for projects and modify their files, and disguise it well, so auto review misses it, and you miss it when looking at git diff.
+2. Cannot reach its model, only Claude. A host that takes uploads (pypi.org) might be a slow communication channel, keep the hosts whitelist to a minimum.
 3. Can be tuned to pass CCage review, you might still catch it.
-4. Malware needs to look for projects and modify its files. Only you review it, do you trust yourself?
-5. Malware needs to look for projects and modify its files. Only needs to pass auto review, too fast for you.
+4. Malware needs to look for projects and modify their files. Only you review it, do you trust yourself?
+5. Malware needs to look for projects and modify their files. Only needs to pass auto review, too fast for you.
 
 Malware that breaks out of the container gets the network of the VM. That is hard: it needs a flaw in the
 VM's kernel, so keep Colima current. With the network the project can leave, and the malware reaches its
 model: a generic malware becomes SI malware. It can then quickly craft a file that passes the review.
 
 Your disk outside the project is behind a second wall, the hypervisor. Breaking through it is hard even
-for an SI agent. But it has network, so it can test local open ports, hack devices around your home, not fun.
+for an SI agent. But it has the network, so it can test local open ports, hack devices around your home, not fun.
 
 
 ## Complacency
@@ -161,18 +161,18 @@ Read `git diff` before you run anything on the Mac.
 You really don't want any of it to run immediately before you even look at it,
 use [Restricted Mode](https://code.visualstudio.com/docs/editing/workspaces/workspace-trust) in VS Code.
 
-BTW, a simple text editor as what you need these days, IDEs are outdated and dangerous.
+BTW, a simple text editor is what you need these days, IDEs are outdated and dangerous.
 Simple text editor and no development tools on host => danger level goes way down.
 
-Still want to have development environment on your Mac?
+Still want to have a development environment on your Mac?
 Want to run the result of your programming on your Mac?
 Do not think if you use a container _sometimes_ your security is guaranteed, that's complacency.
 
 You need to look at what you're accepting, quarantine it, ask your favorite agent if not sure.
 Be mindful of the blast radius once you have a virus.
 It's almost inevitable in the age of AGI you'll get one of these.
-Backups, 2FA on a separate device, print passwords on paper instead of storing it in a file on the same device, consider programming and banking on two separate devices.
-Reduce software you use on host to a minumum, update what you decided you need to have.
+Backups, 2FA on a separate device, print passwords on paper instead of storing them in a file on the same device, consider programming and banking on two separate devices.
+Reduce software you use on host to a minimum, update what you decided you need to have.
 Don't trust this project either, send an agent to check the claims.
 
 
