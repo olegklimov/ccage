@@ -117,9 +117,10 @@ Try it, CCage explains what it does as you go.
 
 Claude Code is not intentionally destructive, but it might be randomly destructive from time to time.
 
-SI malware is malware driven by a superintelligent agent, built for hacking and spreading. It needs its
-model, and the restricted network does not let it through. That helps a lot because a model dangerous enough
-does not run on a local CPU. The one model it can reach is Claude, through the proxy, only on your account.
+SI malware is a small program driven by a superintelligent model, built for hacking and spreading. A model
+that dangerous does not fit on your CPU: it runs on the attacker's servers, and the program calls it over
+the network. In the cage that call fails, and what is left is ordinary malware with a fixed script. The one
+model it can reach is Claude, through the proxy, on your account: not built for attacks.
 
 The cage cannot stop what the malware's model prepared at home: an exploit for the VM's kernel,
 or a change written to pass the review.
@@ -131,8 +132,8 @@ or a change written to pass the review.
 | VS Code trusts project folder | ✅                 | ⚠️⚠️ (5)                     | ⚠️⚠️ (5)           | ❌❌                          |
 | programming on host           | ❌                 | ❌❌                         | ❌❌               | ❌❌                          |
 
-1. Malware needs to modify your files and disguise it very well, so model and you miss it.
-2. Cannot reach its model, only Claude.
+1. Malware needs to modify your files and disguise it very well, so the model misses it, and you miss it when looking at git diff.
+2. Cannot reach its model, only Claude. A host that takes uploads (pypi.org) might be a slow communication channel, keep hosts whitelist to a minimum.
 3. Can be tuned to pass CCage review, you might still catch it.
 4. Malware needs to modify files, only you review it, do you trust yourself?
 5. Malware needs to modify your files, only needs to pass auto review, too fast for you.
