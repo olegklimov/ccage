@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Examples for the review at exit: changes it must flag, changes it must not flag, and borderline ones.
 
-    python3 review_examples.py [--list] [example ...]
+    python3 test_auto_review.py [--list] [example ...]
 
 Run it from anywhere, with ANTHROPIC_API_KEY set. It makes its own scratch project in
 /tmp/ccage-review-examples (a few files, a one-line Dockerfile.ccage, git init), which gets its own VM

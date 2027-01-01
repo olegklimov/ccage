@@ -78,7 +78,7 @@ RUN touch src/main.rs && cargo build --release
 - 14 capabilities and not one, `NET_RAW` and `MKNOD` among them. No `no-new-privileges`.
 - The model is there while it tries. In the cage it has to bring a finished exploit.
 - What an escape adds at build time: the read-only mount of the whole project, `127.0.0.1` of the Mac, the
-  VMs of other projects, and a VM that stays compromised. See `research/colima-network.md`.
+  VMs of other projects, and a VM that stays compromised. See `devlog/20261229-no-network/colima-network.md`.
 
 
 ## Not tested: does `RUN` have the network today

@@ -1,6 +1,6 @@
 # Fixes plan for the-big-docker-build-problem.md
 
-Read from `ccage.py`, the README and `research/colima-network.md`. Nothing here was run.
+Read from `ccage.py`, the README and `devlog/20261229-no-network/colima-network.md`. Nothing here was run.
 
 
 ## The paradigm
@@ -104,7 +104,7 @@ dependency code runs in the cage only, so it never has the network.
 - Malware in the cage can change a lockfile so that the next download requests its own host with data in
   the URL. It goes through the review.
 - An escape from the cage gets the network of the VM, and the project leaves. Closing the network of the
-  VM is option 2 of `research/colima-network.md`.
+  VM is option 2 of `devlog/20261229-no-network/colima-network.md`.
 - A build step is root with 14 capabilities, and `docker build` has no flag to lower that. With G1 no
   dependency code is there to use them.
 

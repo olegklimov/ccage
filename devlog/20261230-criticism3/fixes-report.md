@@ -51,7 +51,7 @@ The proxy, from the list of what is refused to a list of what passes (`ccage_pro
     - The input of a tool call is not looked into. A `source` that is a string is a label and passes.
     - `try1-checked.py` has these as 14 cases, offline.
 
-The network of the VM, measured (`research/colima-network.md`):
+The network of the VM, measured (`devlog/20261229-no-network/colima-network.md`):
     - This is "The attack people expect", points 2 to 4. Root in the VM connects to the internet, to
       `127.0.0.1` of the Mac, to the router of the LAN and to the VMs of other projects.
     - The rules of the closed network are set at a closed launch and do not survive a VM restart.
@@ -87,7 +87,7 @@ README.md
 ## Not done
 
 - Web search as a channel in both directions. Not measured, it still passes.
-- The four options of `research/colima-network.md`: `--port-forwarder none`, the VM's network closed on the
+- The four options of `devlog/20261229-no-network/colima-network.md`: `--port-forwarder none`, the VM's network closed on the
   Mac, gVisor.
 - `review_examples.py` after the change of the default.
 

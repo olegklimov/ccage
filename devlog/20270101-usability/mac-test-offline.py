@@ -8,7 +8,7 @@ import json, os, py_compile, sys, tempfile, types
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, HERE)
-for m in ('ccage_base', 'ccage_pull', 'ccage_review', 'ccage_live', 'ccage_image', 'ccage_cli', 'review_examples'):
+for m in ('ccage_base', 'ccage_pull', 'ccage_review', 'ccage_live', 'ccage_image', 'ccage_cli', 'test_auto_review'):
     py_compile.compile(os.path.join(HERE, m + '.py'), doraise=True)
 
 import ccage_cli, ccage_live, ccage_pull, ccage_review
