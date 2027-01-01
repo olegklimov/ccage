@@ -129,14 +129,14 @@ What changes, in the order of work:
 
 ## Todo
 
-- [ ] one decision per file with its reason, `Dockerfile.ccage*` go to the quarantine
-- [ ] the list at exit with ✅ ❌ ✋, the hint only where the list helps
-- [ ] images: on the list only, the look, both limits, no executable bit
-- [ ] generated `Dockerfile.ccage.accept` with the image lines
-- [ ] `--live` stops at the first file that cannot arrive
-- [ ] `CCAGE_AGENT.md`, README, `ccage help`, the prompt for the agent on the Mac
-- [ ] `mac-test-offline.py` here, then a real run: a zip, a Dockerfile, a dot-file, images on and off the
-      list, a picture with instructions written in it, 11 images, `--live`
-- [ ] `after-trying-to-use-it-report.md`
+- [x] one decision per file with its reason, `Dockerfile.ccage*` go to the quarantine -- DONE checked offline
+- [x] the list at exit with ✅ ❌ ✋, the hint only where the list helps -- DONE checked offline
+- [x] images: on the list only, the look, both limits, no executable bit -- DONE no real model call yet
+- [x] generated `Dockerfile.ccage.accept` with the image lines -- DONE the generating call was not run
+- [x] `--live` stops at the first file that cannot arrive -- DONE the popup is a one-button dialog, not seen on screen yet
+- [x] `CCAGE_AGENT.md`, README, `ccage help` -- DONE the prompt for the agent on the Mac is unchanged (answer 2)
+- [x] `mac-test-offline.py` here, then a real run: a zip, a Dockerfile, a dot-file, images on and off the
+      list, a picture with instructions written in it, 11 images, `--live` -- FAILED offline part passes, the real run was not done
+- [x] `after-trying-to-use-it-report.md` -- DONE
 
 

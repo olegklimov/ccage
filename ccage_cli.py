@@ -56,9 +56,10 @@ def _logged(skip=()):
 
 def _diffstat(rows, flags={}, marks={}, notes={}):
     """Lists changes the way git pull does: a bar of + and - per file, then the review's line about the change.
-    Rows are (path, old, new, old executable, new executable, kind). Three marks, the reason on the next line:
+    Rows are (path, old, new, old executable, new executable, kind). Three marks:
     ❌ for the files of flags, the review calls them an attack. ✋ for the files of marks, they wait for the
-    user without an accusation: a dot-file, not on the list. ✅ for the other files the review read."""
+    user without an accusation: a dot-file, not on the list. ✅ for the other files the review read.
+    After ❌ and ✋ comes the reason of the mark, and what changed goes to the next line."""
     if not rows:
         return
     tmp, counts = tempfile.mkdtemp(dir=S.state), {}
@@ -91,10 +92,11 @@ def _diffstat(rows, flags={}, marks={}, notes={}):
             stats.append((len(s), s))
     pad = max(n for n, _ in stats)
     for i, (p, *_) in enumerate(rows):
-        note = ('❌ ' if p in flags else '✋ ' if p in marks else '✅ ' if p in notes else '') + show(notes.get(p, ''))
+        why = flags.get(p) or marks.get(p)
+        note = ('❌ ' if p in flags else '✋ ' if p in marks else '✅ ' if p in notes else '') + show(why or notes.get(p, ''))
         lines.append(' %-*s | %s%s' % (width, names[i], stats[i][1], note and ' ' * (pad - stats[i][0]) + '  ' + note))
-        if flags.get(p) or marks.get(p):
-            lines.append('       %s' % show(flags.get(p) or marks[p]))
+        if why and notes.get(p):
+            lines.append('       %s' % show(notes[p]))
     sys.stderr.write(''.join(s + '\r\n' for s in lines))
     sys.stderr.flush()
 

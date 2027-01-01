@@ -97,10 +97,10 @@ ccage: The container reaches the Claude API via proxy and 4 hosts of Dockerfile.
 ccage: The container changed 3 files, held outside of your project in ~/Library/ccage/quarantine.noindex/...
 ccage: Reviewing 3 text files (2k of diff) with claude-sonnet-5-6...
  src/app.py   | 17 ++++++++++-------  ✅ adds a --shout flag to greet()
- conftest.py  | 4 ++++                ✋ a fixture with a temporary directory
-       runs by itself: pytest imports conftest.py at test discovery
- package.json | 2 +-                  ✋ adds a test script
-       not in Dockerfile.ccage.accept
+ conftest.py  | 4 ++++                ✋ runs by itself: pytest imports conftest.py at test discovery
+       adds a helper for tests that makes a temporary directory
+ package.json | 2 +-                  ✋ not in Dockerfile.ccage.accept
+       adds a test script
 ccage: 0 files copied to your project directory
 ccage: Edit Dockerfile.ccage.accept if you think the file type is safe to copy to project dir after auto review without quarantine: package.json
 ccage: Keep the changes in the [q]uarantine directory, on a git [b]ranch, or [d]elete them?
@@ -110,6 +110,7 @@ Quarantine means the modified files stay in a directory outside the project, whe
 an independent agent.
 
 ✅ the review found nothing, ❌ the review calls it an attack, ✋ the file waits for you because of what it is.
+After ✋ and ❌ comes the reason, and the line below says what changed.
 One ✋ or ❌ and all changes of the run wait together.
 
 The `--live` flag allows to get files into your tree as they are written, after a review on the fly.
