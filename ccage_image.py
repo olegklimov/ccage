@@ -8,6 +8,7 @@ import os, re, secrets, shlex, subprocess, sys
 
 from ccage_base import Refused, S, die, green, prompt, say, show
 from ccage_vm_ops import vm_refused, vm_wall
+from ccage_pull import ACCEPT_IMAGES
 from ccage_review import MODEL, review_model
 
 WRITE = prompt('prompt_write_dockerfile.txt')
@@ -77,8 +78,10 @@ def image_generate():
         die('the answer does not have the three files: %s' % show(text[:300]))
     # the list of what arrives unread belongs to the user: one that is already there stays
     keep = os.path.lexists(os.path.join(S.root, 'Dockerfile.ccage.accept'))
+    # the image lines are always there and always the same, whatever the model wrote
+    accept = a[1] if '*.png' in a[1] else a[1].rstrip('\n') + '\n' + ACCEPT_IMAGES + '\n'
     for name, mode, body in (('Dockerfile.ccage', 'x', d[1]), ('Dockerfile.ccage.hosts', 'w', h[1]),
-                             ('Dockerfile.ccage.accept', 'w', a[1]))[:2 if keep else 3]:
+                             ('Dockerfile.ccage.accept', 'w', accept))[:2 if keep else 3]:
         with open(os.path.join(S.root, name), mode) as f:
             f.write(body)
     S.origin = 'Written'

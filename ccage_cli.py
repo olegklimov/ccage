@@ -20,11 +20,13 @@ ccage: run Claude Code in a well isolated container: no disk access, whitelist n
 
   --recover                    Do not start anything, instead try to review any changes left in the VM after it was killed or lost power.
 
-Three files in the project root configure the cage, edited on the Mac only. Delete Dockerfile.ccage to regenerate all three.
+Three files in the project root configure the cage. Delete Dockerfile.ccage to regenerate all three.
+What the container changes in them, in any Dockerfile*, in a file that starts with a dot or in a binary file
+always goes to quarantine.
 
   Dockerfile.ccage             the image: the toolchain, the dependencies, Claude Code and bash
   Dockerfile.ccage.hosts       the hosts the build and the container may reach, one per line
-  Dockerfile.ccage.accept      file name patterns copied without a question, one per line: *.py, and !setup.py to exclude
+  Dockerfile.ccage.accept      file name patterns copied after a clean auto review, one per line: *.py, *.png, and !setup.py to exclude
 
 
 Remember: keep VS Code in Restricted Mode for your project. The attack surface too large to safely receive files
@@ -38,7 +40,7 @@ import hashlib, os, re, shlex, shutil, signal, subprocess, sys, tempfile, thread
 import ccage_proxy
 from ccage_base import HOME, Refused, S, count, die, git, green, lock, say, show, stamp
 from ccage_vm_ops import VM_CLEAN, VM_HOST, VM_MOUNT, vm, vm_refused, vm_start, vm_wall
-from ccage_pull import ACCEPT_HEAD, pull_accept, pull_arrive, pull_batch
+from ccage_pull import ACCEPT_HEAD, ACCEPT_IMAGES, OFF_LIST, pull_accept, pull_arrive, pull_batch
 from ccage_review import review_judge, review_stage
 from ccage_live import live_loop
 from ccage_image import image_build, image_generate, image_hosts
@@ -54,9 +56,9 @@ def _logged(skip=()):
 
 def _diffstat(rows, flags={}, marks={}, notes={}):
     """Lists changes the way git pull does: a bar of + and - per file, then the review's line about the change.
-    Rows are (path, old, new, old executable, new executable, kind). The review's verdict stands before its
-    line: ❌ for the files of flags, with the reason on the next line, ✅ for the other files it read.
-    marks are reasons of ccage's own, without a verdict."""
+    Rows are (path, old, new, old executable, new executable, kind). Three marks, the reason on the next line:
+    ❌ for the files of flags, the review calls them an attack. ✋ for the files of marks, they wait for the
+    user without an accusation: a dot-file, not on the list. ✅ for the other files the review read."""
     if not rows:
         return
     tmp, counts = tempfile.mkdtemp(dir=S.state), {}
@@ -89,7 +91,7 @@ def _diffstat(rows, flags={}, marks={}, notes={}):
             stats.append((len(s), s))
     pad = max(n for n, _ in stats)
     for i, (p, *_) in enumerate(rows):
-        note = ('❌ ' if p in flags else '✅ ' if p in notes else '') + show(notes.get(p, ''))
+        note = ('❌ ' if p in flags else '✋ ' if p in marks else '✅ ' if p in notes else '') + show(notes.get(p, ''))
         lines.append(' %-*s | %s%s' % (width, names[i], stats[i][1], note and ' ' * (pad - stats[i][0]) + '  ' + note))
         if flags.get(p) or marks.get(p):
             lines.append('       %s' % show(flags.get(p) or marks[p]))
@@ -245,10 +247,11 @@ def _finish():
                 for was, now in ((S.flags, r.flags), (S.held, r.held)):
                     if it.path in was:
                         now.setdefault(it.path, was[it.path])
-            marks = {p: 'you changed this file too, a branch lets git merge the two versions' for p in both}
-            _diffstat([(it.path, it.old, it.data, it.oldexe, it.exe, it.kind) for it in items], dict(r.held, **r.flags), marks, r.notes)
-            off = [show(it.path) for it in items if not it.auto]
-            if r.flags or r.held or marks or off or r.big or S.ask:
+            marks = dict(r.held, **{it.path: it.why for it in items if it.why})
+            marks.update({p: 'you changed this file too, a branch lets git merge the two versions' for p in both})
+            _diffstat([(it.path, it.old, it.data, it.oldexe, it.exe, it.kind) for it in items], r.flags, marks, r.notes)
+            off = [show(it.path) for it in items if it.why == OFF_LIST]
+            if r.flags or marks or r.big or S.ask:
                 say('0 files copied to your project directory')
                 if off:
                     say('Edit Dockerfile.ccage.accept if you think the file type is safe to copy to project dir after auto review without quarantine: %s%s'
@@ -440,7 +443,7 @@ def main():
         say('%s accepted after auto review without quarantine, they are in Dockerfile.ccage.accept' % count(len(S.accept[0]), 'file type'))
     else:
         say('Your project has no Dockerfile.ccage.accept: 0 file types accepted after auto review without quarantine. An example of that file:')
-        sys.stderr.write(green(ACCEPT_HEAD + '\n*.py\n*.md\n!conftest.py\n!setup.py') + '\n')
+        sys.stderr.write(green(ACCEPT_HEAD + '\n*.py\n*.md\n!conftest.py\n!setup.py\n' + ACCEPT_IMAGES) + '\n')
     if S.live:
         say('What is copied is code. Keep VS Code in Restricted Mode for this folder, and no watcher or dev server '
             'of this project running on the Mac: they would run the files as they arrive')

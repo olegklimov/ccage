@@ -1,11 +1,15 @@
 """The review: one model call from the Mac reads the diff of a batch. Per file it says whether the change looks
-like an attack, whether a tool runs the file by itself, and what changed. The prompt is prompt_review.txt."""
-import json, os, secrets, shutil, subprocess, tempfile, types, urllib.request
+like an attack, whether a tool runs the file by itself, and what changed. The prompt is prompt_review.txt.
+An image of Dockerfile.ccage.accept gets a model call of its own, which looks at the picture: prompt_review_image.txt."""
+import base64, json, os, secrets, shutil, subprocess, tempfile, types, urllib.request
 
-from ccage_base import ASK_ABOVE, NO_REVIEW_ABOVE, S, count, prompt, say
+from ccage_base import ASK_ABOVE, MAX_IMAGES, NO_REVIEW_ABOVE, S, count, prompt, say
 
 MODEL = 'claude-sonnet-5-6'
 PROMPT = prompt('prompt_review.txt').strip()
+LOOK = prompt('prompt_review_image.txt').strip()
+LOOK_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['summary', 'attack'],
+               'properties': {'summary': {'type': 'string'}, 'attack': {'type': 'string'}}}
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['files'], 'properties': {'files': {
     'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
                                'required': ['path', 'summary', 'attack', 'runs'],
@@ -36,8 +40,8 @@ def review_stage(items, where):
 
 
 def review_model(text, schema=None):
-    """One model call from the Mac. Returns the text of the answer, or what went wrong. With a schema the
-    answer is JSON of that shape."""
+    """One model call from the Mac. text: a string, or a list of content blocks. Returns the text of the
+    answer, or what went wrong. With a schema the answer is JSON of that shape."""
     body = {'model': MODEL, 'max_tokens': 8000, 'output_config': {'effort': 'medium'},
             'messages': [{'role': 'user', 'content': text}]}
     if schema:
@@ -78,29 +82,54 @@ def _review(items, diff):
     return flags, held, notes
 
 
+def _look(it):
+    """One model call looks at one image. Returns (what it shows, why it is not an ordinary picture). A call
+    that fails is a reason too: that is also a file the API could not read as an image."""
+    kind = {'.png': 'image/png', '.webp': 'image/webp'}.get(os.path.splitext(it.path)[1].lower(), 'image/jpeg')
+    text = review_model([{'type': 'image', 'source': {'type': 'base64', 'media_type': kind,
+                                                      'data': base64.b64encode(it.data).decode()}},
+                         {'type': 'text', 'text': LOOK}], LOOK_SCHEMA)
+    try:
+        row = json.loads(text)
+        return row['summary'].strip()[:100], row['attack'].strip()[:300]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return '', text[:300] or 'an empty answer'
+
+
 def review_judge(items, live, diff=None):
     """Returns flags and held (path -> reason), notes (path -> what changed) and big: the diff is above 50k.
-    A flag is an attack, held is a file some tool on the Mac runs by itself. At exit the diff is the
-    quarantine's, and the review says when it starts and what it found."""
-    r = types.SimpleNamespace(flags={it.path: 'not text, not an image' for it in items if it.kind == 'other'},
-                              held={}, notes={}, big=False)
+    A flag is an attack. Held is a file that waits for the user without an accusation: a tool on the Mac
+    runs it by itself, or there are too many images to look at. Text files are all read, the images only
+    when Dockerfile.ccage.accept has them. At exit the diff is the quarantine's, and the review says when
+    it starts."""
+    r = types.SimpleNamespace(flags={}, held={}, notes={}, big=False)
+    if not S.review:
+        return r
     texts = [it for it in items if it.kind in ('text', 'deleted')]
-    if not S.review or not texts:
-        return r
-    if diff is None:
-        tmp = tempfile.mkdtemp(dir=S.state)
-        try:
-            diff = review_stage(texts, tmp)
-        finally:
-            shutil.rmtree(tmp)
-    r.big = len(diff) > ASK_ABOVE
-    if live and r.big:     # this batch waits for the exit, the review runs there
-        return r
-    if len(diff) > NO_REVIEW_ABOVE:
-        say('No AI review: the diff is %dk, the limit is %dk' % (len(diff) // 1000, NO_REVIEW_ABOVE // 1000))
-        return r
-    if not live:
-        say('Reviewing %s (%dk of diff) with %s...' % (count(len(texts), 'text file'), len(diff) // 1000 + 1, MODEL))
-    found, r.held, r.notes = _review(texts, diff)
-    r.flags.update(found)
+    if texts:
+        if diff is None:
+            tmp = tempfile.mkdtemp(dir=S.state)
+            try:
+                diff = review_stage(texts, tmp)
+            finally:
+                shutil.rmtree(tmp)
+        r.big = len(diff) > ASK_ABOVE
+        if live and r.big:     # this batch waits for the exit, the review runs there
+            return r
+        if len(diff) > NO_REVIEW_ABOVE:
+            say('No AI review: the diff is %dk, the limit is %dk' % (len(diff) // 1000, NO_REVIEW_ABOVE // 1000))
+        else:
+            if not live:
+                say('Reviewing %s (%dk of diff) with %s...' % (count(len(texts), 'text file'), len(diff) // 1000 + 1, MODEL))
+            r.flags, r.held, r.notes = _review(texts, diff)
+    pics = [it for it in items if it.kind == 'image' and not it.why]
+    if len(pics) > MAX_IMAGES:
+        r.held.update({it.path: 'more than %d images at once, the review did not look at them' % MAX_IMAGES for it in pics})
+    elif pics:
+        if not live:
+            say('Looking at %s with %s...' % (count(len(pics), 'image'), MODEL))
+        for it in pics:
+            r.notes[it.path], attack = _look(it)
+            if attack:
+                r.flags[it.path] = 'review: ' + attack
     return r

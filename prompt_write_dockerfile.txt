@@ -16,7 +16,13 @@ Three files configure ccage, a sandbox that runs the coding agent Claude Code in
 - No host that takes uploads from anybody (github.com, S3) unless a step cannot work without it.
 
 3. Dockerfile.ccage.accept, the file types whose changes are copied from the container to the developer's machine without a human reading them first. Every other change waits for a reader.
-- The first line is exactly: # glob syntax, everything here accepted, everything !marked like this forces quarantine
+- The first line is exactly: # glob syntax, everything here accepted after auto review, everything !marked like this forces quarantine
 - Then one pattern per line, matched against the file name at any depth, no directories: *.py
-- The source files of the project's languages and its documentation, a short list. Not configuration, not build, package or CI files, not shell scripts: no *.json, *.toml, *.yml, *.sh, Makefile.
+- The source files of the project's languages and its documentation, a short list. Not configuration, not build, package or CI files, not shell scripts: no *.json, *.toml, *.yml, *.sh, Makefile. No pattern that starts with a dot and no Dockerfile: those always wait for a reader.
 - Then lines that start with ! for the names among the listed types that a tool on the developer's machine runs by itself, without the developer starting the project: a build script a language server runs, a configuration a tool executes, a file test discovery imports first. For example !build.rs, !conftest.py, !setup.py, !*.config.js. Only the ones the languages of this project have.
+- The last five lines are exactly:
+*.jpg
+*.jpeg
+*.png
+# a newer format, its decoder had a buffer overflow in 2023 (CVE-2023-4863), uncomment if you want it
+#*.webp

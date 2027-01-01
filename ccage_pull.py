@@ -2,17 +2,23 @@
 
 pull_batch() lists the upper layer, refuses the paths that are never taken, and fetches the rest. An item of
 a batch has path, data (None for a deletion), exe, the Mac's old and oldexe, kind: text, image, other or deleted,
-and auto: whether Dockerfile.ccage.accept lets it into the project without a question.
+and why: the reason in plain words why the file waits for the user in the quarantine, empty when
+Dockerfile.ccage.accept lets it into the project after a clean review.
 pull_arrive() is the only place that writes into the project.
 """
 import fnmatch, functools, os, re, tempfile, types, unicodedata
 
-from ccage_base import MAX_FILE, MAX_FILES, MAX_PATH, MAX_TOTAL, Refused, S, git, say, show, stamp
+from ccage_base import MAX_FILE, MAX_FILES, MAX_IMAGE, MAX_PATH, MAX_TOTAL, Refused, S, git, say, show, stamp
 from ccage_vm_ops import VM_GET, vm, vm_listing, vm_parse
 
 IMAGES = {'.jpg': b'\xff\xd8\xff', '.jpeg': b'\xff\xd8\xff', '.png': b'\x89PNG\r\n\x1a\n', '.webp': b'RIFF'}
-MAC_ONLY = ('Dockerfile.ccage', 'Dockerfile.ccage.hosts', 'Dockerfile.ccage.accept')
 ACCEPT_HEAD = '# glob syntax, everything here accepted after auto review, everything !marked like this forces quarantine'
+ACCEPT_IMAGES = '''*.jpg
+*.jpeg
+*.png
+# a newer format, its decoder had a buffer overflow in 2023 (CVE-2023-4863), uncomment if you want it
+#*.webp'''
+OFF_LIST = 'not in Dockerfile.ccage.accept'     # the one reason that an edit of the list can change
 
 
 def pull_accept():
@@ -32,16 +38,27 @@ def pull_accept():
     return True
 
 
-def pull_listed(path, kind):
-    """Whether Dockerfile.ccage.accept lets a change of this file into the project without a question. A ! line
-    wins over the others. Images are on the list by themselves. Never on it: a name that starts with a dot
-    anywhere in the path (editor and tool configuration), and the instructions for agents."""
+def pull_why(path, kind, size=0):
+    """Why a change of this file waits for the user, by its name and type alone. Empty: Dockerfile.ccage.accept
+    lets it into the project after a clean review. The first three are forced, whatever the list says:
+    a name that starts with a dot anywhere in the path (editor and tool configuration), Dockerfile*
+    (the three files of ccage included), and a file that is neither text nor an image."""
     parts = path.split('/')
     name = _fold(parts[-1])
     hit = lambda pats: any(fnmatch.fnmatchcase(name, _fold(x)) for x in pats)
-    if any(x.startswith('.') for x in parts) or name in ('claude.md', 'agents.md') or hit(S.accept[1]):
-        return False
-    return kind == 'image' or hit(S.accept[0])
+    if any(x.startswith('.') for x in parts):
+        return 'a dot-file'
+    if name.startswith('dockerfile'):
+        return 'a Dockerfile'
+    if kind == 'other':
+        return 'a binary file'
+    if hit(S.accept[1]):
+        return 'excluded by a ! line of Dockerfile.ccage.accept'
+    if not hit(S.accept[0]):
+        return OFF_LIST
+    if kind == 'image' and size > MAX_IMAGE:
+        return 'an image above %.1fM' % (MAX_IMAGE / 1e6)
+    return ''
 
 
 def _dotgit(part):
@@ -93,8 +110,6 @@ def pull_batch():
             continue
         if len(raw) > MAX_PATH or any(_dotgit(x) or x in ('', '.', '..') for x in p.split('/')):
             bad[p] = 'a .git in the path, or a path too long'
-        elif _fold(p) in map(_fold, MAC_ONLY):
-            bad[p] = 'Dockerfile.ccage, its .hosts and its .accept are edited on the Mac only'
         elif pull_linked(os.path.dirname(os.path.join(S.root, p))):
             bad[p] = 'a symlink of the Mac on the way'
         else:
@@ -132,7 +147,9 @@ def pull_batch():
                     it.old = f.read()
                 it.oldexe = os.access(dst, os.X_OK)
             it.kind = _kind_of(p, it.data)
-            it.auto = pull_listed(p, it.kind)
+            it.why = pull_why(p, it.kind, len(it.data or b''))
+            if it.kind == 'image':      # an image is never executable: in the project, the quarantine, the branch
+                it.exe = False
             if it.data is not None and it.data == it.old and (it.exe == it.oldexe or it.kind == 'image'):
                 continue
             (mine if stamp(p) != S.snap.get(p) else items).append(it)
@@ -160,7 +177,7 @@ def pull_arrive(items):
                 fd, tmp = tempfile.mkstemp(dir=d, prefix='.ccage-')
                 with os.fdopen(fd, 'wb') as f:
                     f.write(it.data)
-                os.chmod(tmp, 0o755 if it.exe and it.kind != 'image' else 0o644)
+                os.chmod(tmp, 0o755 if it.exe else 0o644)
                 os.replace(tmp, dst)
                 S.got.add(it.path)
             S.arrived += 1

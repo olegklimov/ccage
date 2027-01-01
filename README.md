@@ -44,9 +44,11 @@ defines the environment, CCage writes the first one from your `Dockerfile`.
 - **Only listed hosts are reachable.** `Dockerfile.ccage.hosts` lists them, typically package indexes. A
   firewall in the VM blocks the rest, for the docker build too, so malware in a dependency cannot call home.
 - **Files arrive from container to your project only after a review.** `Dockerfile.ccage.accept` lists
-  the file types that arrive after a clean auto review, which blocks simple attacks.
-  Other file types go to quarantine.
-  Changes in `.git` and in what git ignores (`node_modules`, caches) are never accepted.
+  the file types that arrive after a clean auto review, which blocks simple attacks. An image on that list
+  is looked at by the model too.
+  Other file types go to quarantine. Always to quarantine, whatever the list says: files that start with a dot,
+  `Dockerfile*`, binary files.
+  What git ignores (`node_modules`, caches) stays in the VM, and a change in `.git` is never copied.
 - **Your API key stays on the Mac.** The container gets a throwaway token.
 - **CCage needs [Restricted Mode](https://code.visualstudio.com/docs/editing/workspaces/workspace-trust) in VS Code** for the project folder.
   An editor might project files by itself: tasks, build scripts, linter configs, test discovery.
@@ -95,19 +97,23 @@ ccage: The container reaches the Claude API via proxy and 4 hosts of Dockerfile.
 ccage: The container changed 3 files, held outside of your project in ~/Library/ccage/quarantine.noindex/...
 ccage: Reviewing 3 text files (2k of diff) with claude-sonnet-5-6...
  src/app.py   | 17 ++++++++++-------  ✅ adds a --shout flag to greet()
- conftest.py  | 4 ++++                ❌ a fixture with a temporary directory
+ conftest.py  | 4 ++++                ✋ a fixture with a temporary directory
        runs by itself: pytest imports conftest.py at test discovery
- package.json | 2 +-                  ✅ adds a test script
+ package.json | 2 +-                  ✋ adds a test script
+       not in Dockerfile.ccage.accept
 ccage: 0 files copied to your project directory
-ccage: Edit Dockerfile.ccage.accept if you think the file type is safe to copy to project dir after auto review without quarantine: conftest.py package.json
+ccage: Edit Dockerfile.ccage.accept if you think the file type is safe to copy to project dir after auto review without quarantine: package.json
 ccage: Keep the changes in the [q]uarantine directory, on a git [b]ranch, or [d]elete them?
 ```
 
 Quarantine means the modified files stay in a directory outside the project, where you can check it yourself or send
 an independent agent.
 
+✅ the review found nothing, ❌ the review calls it an attack, ✋ the file waits for you because of what it is.
+One ✋ or ❌ and all changes of the run wait together.
+
 The `--live` flag allows to get files into your tree as they are written, after a review on the fly.
-Once anything suspicious is found, the live mode turns off.
+The first file that cannot arrive by itself (✋ or ❌) turns the live mode off, a popup on the Mac tells you.
 You can participate in programming, git-tracked files you edit are sent to the container.
 
 Try it, CCage explains what it does as you go.
@@ -170,5 +176,7 @@ Also:
   runs nothing avoids the problem.
 - A file you and the container both changed never arrives by itself. In the quarantine a `cp` would
   replace your version, the branch lets git merge the two.
-- `CLAUDE.md` and `.claude/` never accepted from the container.
+- `.claude/` is never accepted from the container. `CLAUDE.md` and `AGENTS.md` are, when `*.md` is on the list:
+  they steer the next agent you start on the Mac.
+- The look at an image is one model call: it sees the first frame of an animation and a big picture scaled down.
 - Two projects with the same directory name would share a VM.

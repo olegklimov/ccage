@@ -13,10 +13,14 @@ use /tmp instead.
 - Network is restricted to common installation domains like deb.debian.org, and a small whitelist the user has allowed, published listening ports work.
 
 Triggers forced quarantine if created or modified:
-- Binary files like .zip
+- Binary files like .zip, and images unless their type (`*.png`) is in Dockerfile.ccage.accept
 - Any files starting with dot (like .gitignore itself)
 - Dockerfile*
+- Any file type that is not in Dockerfile.ccage.accept
+
+With `--live`, the first such file also turns the live mode off until the session ends.
 
 If you change those files, make all changes at once so it's 1 big quarantine and review, not several. If any doubt, experiment in /tmp and make one precise edit.
 
-On the other hand, .gitignore-ed files can be any filename and format, no one cares.
+On the other hand, .gitignore-ed files can be any filename and format, no one cares. The .gitignore on the user's Mac
+decides what is ignored: your edit of .gitignore does not count until the user takes it from the quarantine.
