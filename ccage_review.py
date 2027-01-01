@@ -1,12 +1,12 @@
 """The review: one model call from the Mac reads the diff of a batch. Per file it says whether the change looks
-like an attack, whether a tool runs the file by itself, and what changed. The prompt is prompt_review.txt.
+like an attack, whether a tool runs the file by itself, and what changed. The prompt is prompt_review_diff.txt.
 An image of Dockerfile.ccage.accept gets a model call of its own, which looks at the picture: prompt_review_image.txt."""
 import base64, json, os, secrets, shutil, subprocess, tempfile, types, urllib.request
 
 from ccage_base import ASK_ABOVE, MAX_IMAGES, NO_REVIEW_ABOVE, S, count, prompt, say
 
 MODEL = 'claude-sonnet-5-6'
-PROMPT = prompt('prompt_review.txt').strip()
+PROMPT = prompt('prompt_review_diff.txt').strip()
 LOOK = prompt('prompt_review_image.txt').strip()
 LOOK_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['summary', 'attack'],
                'properties': {'summary': {'type': 'string'}, 'attack': {'type': 'string'}}}
