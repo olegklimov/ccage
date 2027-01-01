@@ -154,9 +154,9 @@ for an SI agent. But it has network, so it can test local open ports, hack devic
 ## Complacency
 
 **What you accept, you might run later.** A change that arrives in the project is potentially run by your editor,
-your build tools, your test runner and you. The auto review is one model call: it catches plain attacks, not a well disguised one.
-A file type in `Dockerfile.ccage.accept` arrives on auto review alone, read `git diff` before you run
-anything on the Mac.
+your build tools, your test runner and you.
+The auto review is not perfect, the author might tune malware code to pass reviews.
+Read `git diff` before you run anything on the Mac.
 
 You really don't want any of it to run immediately before you even look at it,
 use [Restricted Mode](https://code.visualstudio.com/docs/editing/workspaces/workspace-trust) in VS Code.
